@@ -3,14 +3,12 @@
  *
  * 每个安装包只内置一种内核，打包时写入 resources/variant.json：
  *   - chromium : Electron 内嵌 Blink 内核（默认）
- *   - firefox  : 内置 Firefox 便携运行时（Gecko 内核）
  *   - webview2 : 独立原生外壳（不经过本文件，由 src/webview2 提供）
- * 开发时可用环境变量 GOEXPLORER_KERNEL=firefox 模拟。
  */
 const fs = require('fs');
 const path = require('path');
 
-const KERNELS = ['chromium', 'firefox', 'webview2'];
+const KERNELS = ['chromium', 'webview2'];
 
 function loadVariant() {
   let fromFile = {};
@@ -24,7 +22,8 @@ function loadVariant() {
     : (KERNELS.includes(fromFile.kernel) ? fromFile.kernel : 'chromium');
   return {
     kernel,
-    engineName: fromFile.engineName || (kernel === 'firefox' ? 'Gecko (Firefox)' : kernel === 'webview2' ? 'Edge WebView2' : 'Blink (Chromium)'),
+    platform: fromFile.platform || 'win-x64',
+    engineName: fromFile.engineName || (kernel === 'webview2' ? 'Edge WebView2' : 'Blink (Chromium)'),
     arch: fromFile.arch || process.arch,
     flavor: fromFile.flavor || kernel,
     version: fromFile.version || '',
@@ -33,9 +32,4 @@ function loadVariant() {
 
 const VARIANT = loadVariant();
 
-module.exports = {
-  VARIANT,
-  KERNELS,
-  /** 是否为内置 Firefox 内核的外壳版本（网页交给内置 Gecko 打开） */
-  isFirefoxKernel: VARIANT.kernel === 'firefox',
-};
+module.exports = { VARIANT, KERNELS };

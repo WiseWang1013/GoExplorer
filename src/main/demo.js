@@ -190,9 +190,9 @@ module.exports.run = async function run(ctx) {
     await sleep(1900);
     await setSelect('#set-language', 'zh-CN');
     await sleep(1200);
-    state.caption = '⑬ 渲染引擎：Chromium 内嵌 + 本机 Chrome / Edge / Firefox';
-    await click('.sp-nav-item[data-section="engine"]');
-    await sleep(1700);
+    state.caption = '⑬ 关于：显示本版本内嵌的内核（图标 + 引擎信息）';
+    await click('.sp-nav-item[data-section="about"]');
+    await sleep(1900);
 
     // 新建标签页立即激活
     state.caption = '⑭ 关闭设置，点「＋」新建标签页并立即激活到前台';

@@ -3,14 +3,13 @@
  *
  * 产出（dist-packages/）：
  *   GoExplorer-<version>-win-x64-chromium.zip
- *   GoExplorer-<version>-win-x64-firefox.zip
  *   GoExplorer-<version>-win-x64-webview2.zip
  *   GoExplorer-<version>-win-x86-chromium.zip
- *   GoExplorer-<version>-win-x86-firefox.zip
  *   GoExplorer-<version>-win-x86-webview2.zip
  *   GoExplorer-<version>-win7x64-chromium.zip
- *   GoExplorer-<version>-win7x64-firefox.zip
  *   manifest.json （供统一安装向导在线下载）
+ *
+ * （Firefox 内核版本已下线，不再构建）
  *
  * 所有缓存/临时文件都放项目目录内（build-cache / build-out / dist-packages），不写 C 盘。
  */
@@ -28,19 +27,15 @@ const Z7 = path.join(ROOT, 'node_modules', '7zip-bin', 'win', 'x64', '7za.exe');
 
 const KERNEL_NAME = {
   chromium: 'Blink (Chromium)',
-  firefox: 'Gecko (Firefox)',
   webview2: 'Edge WebView2',
 };
 
 const VARIANTS = [
   { id: 'win-x64-chromium', platform: 'win-x64', kernel: 'chromium', electron: '45.8.2', arch: 'x64' },
-  { id: 'win-x64-firefox', platform: 'win-x64', kernel: 'firefox', electron: '45.8.2', arch: 'x64', firefox: 'runtime/firefox-x64' },
   { id: 'win-x64-webview2', platform: 'win-x64', kernel: 'webview2', native: 'webview2' },
   { id: 'win-x86-chromium', platform: 'win-x86', kernel: 'chromium', electron: '22.3.27', arch: 'ia32', go: 'bin/goexplorer-download-x86.exe' },
-  { id: 'win-x86-firefox', platform: 'win-x86', kernel: 'firefox', electron: '22.3.27', arch: 'ia32', go: 'bin/goexplorer-download-x86.exe', firefox: 'runtime/firefox-x86' },
   { id: 'win-x86-webview2', platform: 'win-x86', kernel: 'webview2', native: 'webview2' },
   { id: 'win7x64-chromium', platform: 'win7x64', kernel: 'chromium', electron: '22.3.27', arch: 'x64' },
-  { id: 'win7x64-firefox', platform: 'win7x64', kernel: 'firefox', electron: '22.3.27', arch: 'x64', firefox: 'runtime/firefox-esr115-x64' },
 ];
 
 function loadEnv() {
@@ -69,6 +64,15 @@ function run(cmd, args, opts = {}) {
   if (r.status !== 0) throw new Error(`命令失败 (${r.status}): ${cmd} ${args.join(' ')}`);
 }
 
+/** 旧产物目录不直接批量删除，挪到 build-cache/stale/ 留档（避免误删且可追溯） */
+function retireOld(dir) {
+  if (!fs.existsSync(dir)) return;
+  const staleRoot = path.join(CACHE, 'stale');
+  fs.mkdirSync(staleRoot, { recursive: true });
+  const dest = path.join(staleRoot, `${path.basename(dir)}-${Date.now()}`);
+  try { fs.renameSync(dir, dest); } catch (_) { /* 跨卷等情况忽略，后续覆盖即可 */ }
+}
+
 async function zipDir(srcDir, zipPath) {
   if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
   run(Z7, ['a', '-tzip', '-mx=5', zipPath, '*'], { cwd: srcDir });
@@ -92,12 +96,13 @@ async function buildElectronVariant(v) {
   const { build, Platform, Arch } = require('electron-builder');
   const vdir = writeVariantJson(v);
   const outDir = path.join(OUT, v.id);
-  fs.rmSync(outDir, { recursive: true, force: true });
+  retireOld(outDir);
   const extraResources = [
     { from: path.join(vdir, 'variant.json'), to: 'variant.json' },
     { from: path.join(ROOT, v.go || 'bin/goexplorer-download.exe'), to: 'bin/goexplorer-download.exe' },
+    // 自动更新解压组件（按架构选 7za，保证 32 位系统也能用）
+    { from: path.join(ROOT, 'node_modules', '7zip-bin', 'win', v.arch === 'ia32' ? 'ia32' : 'x64', '7za.exe'), to: '7za.exe' },
   ];
-  if (v.firefox) extraResources.push({ from: path.join(ROOT, v.firefox), to: 'runtime/firefox' });
 
   const config = {
     appId: 'com.goexplorer.app',
@@ -135,7 +140,7 @@ async function buildWebview2Variant(v) {
   });
   const binDir = path.join(projDir, 'bin', plat, 'Release', 'net48');
   const stage = path.join(OUT, v.id, 'app');
-  fs.rmSync(path.join(OUT, v.id), { recursive: true, force: true });
+  retireOld(path.join(OUT, v.id));
   fs.mkdirSync(stage, { recursive: true });
   const keep = ['Go Explorer.exe', 'Go Explorer.exe.config', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll'];
   for (const f of keep) {
@@ -158,6 +163,10 @@ async function main() {
   const targets = only.length ? VARIANTS.filter((v) => only.includes(v.id)) : VARIANTS;
   const manifestFile = path.join(CACHE, 'manifest-partial.json');
   const manifest = fs.existsSync(manifestFile) ? JSON.parse(fs.readFileSync(manifestFile, 'utf8')) : { version: VERSION, packages: {} };
+  // 只保留当前仍存在的变体（已下线的 Firefox 等旧条目自动剔除）
+  const validIds = new Set(VARIANTS.map((v) => v.id));
+  manifest.packages = manifest.packages || {};
+  for (const k of Object.keys(manifest.packages)) if (!validIds.has(k)) delete manifest.packages[k];
 
   for (const v of targets) {
     let zipName;

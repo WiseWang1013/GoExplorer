@@ -17,12 +17,17 @@
     "productName": "Go Explorer Setup",
     "asar": true,
     "npmRebuild": false,
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
     "directories": {
       "output": "dist",
       "buildResources": "../assets"
     },
     "files": [
       "main.js",
+      "demo.js",
       "preload.js",
       "sources.js",
       "manifest.json",

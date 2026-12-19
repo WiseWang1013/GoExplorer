@@ -14,7 +14,6 @@
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M15.2 9.2a4.4 4.4 0 10.6 4.1h-3.4"/></svg>
       </span>
       <span class="brand-name">Go Explorer</span>
-      <span class="brand-sep">·</span>
       <span class="brand-sub" data-i18n="title.sub">安装向导</span>
       <span class="ver-pill" id="ver-pill">1.0.0 Beta</span>
     </div>
@@ -33,49 +32,80 @@
     <!-- ========== 步骤 1：选择版本 / 卸载 ========== -->
     <section id="step-choose" class="step active">
       <div class="hero">
-        <h1 data-i18n="choose.title">选择你的 Go Explorer 版本</h1>
-        <p data-i18n="choose.subtitle">按你的系统与内核偏好选择，安装程序会自动下载对应的自包含版本。</p>
-      </div>
-
-      <div class="mode-tabs" id="mode-tabs">
-        <button class="mode-tab active" data-mode="install" data-i18n="mode.install">安装</button>
-        <button class="mode-tab" data-mode="uninstall" data-i18n="mode.uninstall">卸载</button>
+        <div class="hero-left">
+          <div class="hero-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M15 9.4a4 4 0 10.5 3.7h-3.1"/></svg>
+          </div>
+          <div class="hero-text">
+            <h1 data-i18n="choose.title">安装 Go Explorer</h1>
+            <p data-i18n="choose.subtitle">选好系统和内核，剩下的交给我们：自动下载、自动安装。</p>
+          </div>
+        </div>
+        <div class="mode-tabs" id="mode-tabs">
+          <button class="mode-tab active" data-mode="install" data-i18n="mode.install">安装</button>
+          <button class="mode-tab" data-mode="uninstall" data-i18n="mode.uninstall">卸载</button>
+        </div>
       </div>
 
       <!-- 安装面板 -->
       <div id="pane-install" class="pane active">
         <div class="group">
-          <div class="group-title" data-i18n="choose.platform">运行平台</div>
-          <div class="cards" id="arch-cards"></div>
+          <div class="group-title">
+            <span class="step-no">1</span>
+            <span data-i18n="choose.platform">选择系统</span>
+            <span class="group-hint" data-i18n="choose.platformHint">按电脑系统选择，不确定就选第一个</span>
+          </div>
+          <div class="cards cols-3" id="arch-cards"></div>
         </div>
 
         <div class="group">
-          <div class="group-title" data-i18n="choose.kernel">渲染内核</div>
-          <div class="cards" id="kernel-cards"></div>
+          <div class="group-title">
+            <span class="step-no">2</span>
+            <span data-i18n="choose.kernel">选择内核</span>
+            <span class="group-hint" data-i18n="choose.kernelHint">每个版本自带内核，无需另装浏览器</span>
+          </div>
+          <div class="cards cols-2" id="kernel-cards"></div>
         </div>
 
-        <div class="form-rows">
-          <div class="row">
-            <label class="row-label" data-i18n="choose.dir">安装位置</label>
-            <div class="dir-wrap">
-              <input id="dir-input" type="text" readonly spellcheck="false">
-              <button id="browse-btn" class="btn ghost" data-i18n="choose.browse">浏览…</button>
+        <div class="group">
+          <div class="group-title">
+            <span class="step-no">3</span>
+            <span data-i18n="choose.location">安装位置</span>
+            <span class="group-hint" data-i18n="choose.locationHint">默认放在空间较大的磁盘，可自行修改</span>
+          </div>
+          <div class="panel">
+            <div class="row">
+              <label class="row-label" data-i18n="choose.dir">安装到</label>
+              <div class="dir-wrap">
+                <input id="dir-input" type="text" readonly spellcheck="false">
+                <button id="browse-btn" class="btn ghost" data-i18n="choose.browse">浏览…</button>
+              </div>
+            </div>
+            <div class="row">
+              <label class="row-label" data-i18n="choose.source">下载源</label>
+              <input id="source-input" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="choose.sourcePlaceholder">
             </div>
           </div>
-          <div class="row">
-            <label class="row-label" data-i18n="choose.source">下载源</label>
-            <input id="source-input" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="choose.sourcePlaceholder">
-          </div>
+        </div>
+
+        <div class="tip">
+          <span class="tip-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6h.01"/></svg>
+          </span>
+          <span data-i18n="choose.tip">安装过程只会写入上面的安装位置，不往系统盘写文件；每个版本相互独立，可同时安装多个版本、互不干扰。</span>
         </div>
       </div>
 
       <!-- 卸载面板 -->
       <div id="pane-uninstall" class="pane">
-        <div class="group-title" data-i18n="uninstall.listTitle">已安装的版本</div>
+        <div class="group-title">
+          <span data-i18n="uninstall.listTitle">已安装的版本</span>
+          <span class="group-hint" data-i18n="uninstall.hint">选中要卸载的版本，再点右下角「卸载所选」</span>
+        </div>
         <div class="installed-list" id="installed-list"></div>
         <div class="uninstall-actions">
-          <button id="browse-uninstall-btn" class="btn ghost" data-i18n="uninstall.browse">选择安装目录…</button>
           <button id="refresh-btn" class="btn ghost" data-i18n="uninstall.refresh">刷新</button>
+          <button id="browse-uninstall-btn" class="btn ghost" data-i18n="uninstall.browse">选择安装目录…</button>
         </div>
       </div>
 
@@ -83,11 +113,21 @@
       <div id="ok-box" class="ok-box hidden"></div>
 
       <footer class="foot">
-        <label class="check" id="shortcut-wrap">
-          <input type="checkbox" id="shortcut-check" checked>
-          <span class="box"></span>
-          <span data-i18n="choose.shortcut">创建桌面快捷方式</span>
-        </label>
+        <div class="foot-left">
+          <div class="foot-summary" id="foot-summary"></div>
+          <div class="foot-checks" id="foot-checks">
+            <label class="check" id="shortcut-wrap">
+              <input type="checkbox" id="shortcut-check" checked>
+              <span class="box"></span>
+              <span data-i18n="choose.shortcut">创建桌面快捷方式</span>
+            </label>
+            <label class="check" id="startmenu-wrap">
+              <input type="checkbox" id="startmenu-check" checked>
+              <span class="box"></span>
+              <span data-i18n="choose.startmenu">添加到开始菜单</span>
+            </label>
+          </div>
+        </div>
         <button id="install-btn" class="btn primary big" data-i18n="choose.install">下载并安装</button>
         <button id="uninstall-btn" class="btn danger big hidden" data-i18n="uninstall.action">卸载所选</button>
       </footer>
@@ -101,11 +141,16 @@
         </div>
         <h2 id="p-title">正在下载…</h2>
         <p id="p-file" class="p-file"></p>
-        <div class="bar"><div class="bar-fill" id="bar-fill"></div></div>
-        <div class="p-meta">
-          <span id="p-percent">0%</span>
-          <span id="p-detail"></span>
+        <div class="p-track">
+          <div class="p-node active" id="st-download"><span class="dot"></span><span data-i18n="progress.stepDownload">下载</span></div>
+          <span class="p-line"></span>
+          <div class="p-node" id="st-verify"><span class="dot"></span><span data-i18n="progress.stepVerify">校验</span></div>
+          <span class="p-line"></span>
+          <div class="p-node" id="st-extract"><span class="dot"></span><span data-i18n="progress.stepExtract">解压</span></div>
         </div>
+        <div class="p-big" id="p-percent">0%</div>
+        <div class="bar"><div class="bar-fill" id="bar-fill"></div></div>
+        <div class="p-meta"><span id="p-detail"></span></div>
         <p id="p-status" class="p-status"></p>
         <button id="cancel-btn" class="btn ghost" data-i18n="progress.cancel">取消</button>
       </div>

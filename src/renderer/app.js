@@ -96,9 +96,20 @@ function init() {
     try { renderEngineSelect(); renderSearchEngines(); refreshSettings(); } catch (e) { warn('渲染设置', e.message); }
 
     try {
-      const list = await api.getRenderEngines();
-      renderRenderEngines(list || []);
-    } catch (e) { warn('getRenderEngines', e.message); }
+      const kinfo = await api.getKernelInfo();
+      renderKernelCard(kinfo);
+    } catch (e) { warn('getKernelInfo', e.message); }
+
+    try {
+      api.onUpdateState(applyUpdateState);
+      const b = $('#check-update-btn');
+      if (b) b.addEventListener('click', async () => {
+        const el = $('#update-status');
+        if (el) el.textContent = t('settings.updateChecking') || '正在检查更新…';
+        try { applyUpdateState(await api.checkUpdate()); } catch (e) { if (el) el.textContent = t('settings.updateFailed'); }
+      });
+      try { applyUpdateState(await api.getUpdateState()); } catch (_) {}
+    } catch (e) { warn('更新设置', e.message); }
 
     try {
       const list = await api.listTabs();
@@ -196,29 +207,43 @@ function renderSearchEngines() {
   });
 }
 
-// ---------- 渲染引擎 ----------
-function renderRenderEngines(list) {
-  const box = $('#set-render-engines');
-  if (!box) return;
-  box.innerHTML = list.map((e) => {
-    const status = e.available
-      ? (e.type === 'embedded' ? t('settings.engine.embedded') : t('settings.engine.available'))
-      : t('settings.engine.missing');
-    const canOpen = e.available && e.type === 'external';
-    return `<div class="render-engine-row">
-      <div class="rinfo"><div class="rname">${escapeHtml(e.name)}</div><div class="rkernel">${escapeHtml(e.kernel)} · ${escapeHtml(e.desc || '')}</div></div>
-      <span class="tag ${e.available ? 'on' : ''}">${status}</span>
-      ${canOpen ? `<button class="btn" data-open="${e.id}">${escapeHtml(t('settings.engine.openHere'))}</button>` : ''}
+// ---------- 关于页：内嵌内核卡片 ----------
+const KERNEL_ICONS = {
+  chromium: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.6"/><path d="M12 3a9 9 0 019 9h-5.4M3 12a9 9 0 009 9l2.7-4.7M21 12a9 9 0 01-9 9"/></svg>',
+  webview2: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 8.5h18M12.5 11l-2.2 3.4h3.4l-2.2 3.4"/></svg>',
+};
+
+function renderKernelCard(info) {
+  const box = $('#kernel-card');
+  if (!box || !info) return;
+  const zh = !String((config && config.language) || 'zh-CN').toLowerCase().startsWith('en');
+  const icon = KERNEL_ICONS[info.kernel] || KERNEL_ICONS.chromium;
+  const tag = zh ? (info.tagZh || t('settings.kernelTag')) : (info.tagEn || t('settings.kernelTag'));
+  const desc = zh ? info.descZh : info.descEn;
+  box.innerHTML = `<div class="kc-icon kc-${escapeHtml(info.kernel)}">${icon}</div>
+    <div class="kc-body">
+      <div class="kc-title"><span>${escapeHtml(info.name || '')}</span><span class="tag on">${escapeHtml(tag || '')}</span></div>
+      <div class="kc-engine">${escapeHtml(info.engine || '')}</div>
+      <div class="kc-desc">${escapeHtml(desc || '')}</div>
+      <div class="kc-meta">${escapeHtml(info.detail || '')}</div>
     </div>`;
-  }).join('');
-  box.querySelectorAll('button[data-open]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      try {
-        const ok = await api.openWithEngine(btn.dataset.open);
-        showToast(ok ? t('toast.openedWith', btn.dataset.open) : t('toast.launchFailed'));
-      } catch (e) { warn('打开引擎失败', e.message); }
-    });
-  });
+}
+
+function applyUpdateState(s) {
+  const el = $('#update-status');
+  if (!el || !s) return;
+  let txt = '';
+  switch (s.status) {
+    case 'checking': txt = t('settings.updateChecking') || '正在检查更新…'; break;
+    case 'uptodate': txt = s.message || ''; break;
+    case 'downloading': txt = `发现新版本 v${s.latest}，正在下载对应版本… ${s.progress || 0}%`; break;
+    case 'extracting': txt = `新版本 v${s.latest} 下载完成，正在解压…`; break;
+    case 'applying': txt = s.message || `新版本 v${s.latest} 已就绪，正在重启完成更新…`; break;
+    case 'error': txt = s.message || t('settings.updateFailed'); break;
+    case 'unsupported': txt = s.message || ''; break;
+    default: txt = '';
+  }
+  el.textContent = txt || t('settings.updateIdle');
 }
 
 // ---------- 设置面板 ----------

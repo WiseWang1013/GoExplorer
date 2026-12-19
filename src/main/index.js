@@ -25,9 +25,9 @@ if (process.env.GOEXPLORER_DEMO) {
   } catch (_) { /* ignore */ }
 }
 const { getConfig, saveConfig } = require('./config');
-const { EngineManager } = require('./engine-manager');
-const { VARIANT, isFirefoxKernel } = require('./variant');
+const { VARIANT } = require('./variant');
 const { DownloadService } = require('./download-service');
+const updater = require('./updater');
 const { SEARCH_ENGINES, DEFAULT_ENGINE_ID, getEngine, buildSearchURL } = require('../shared/search-engines');
 const i18n = require('../shared/i18n');
 const { buildNewTabDataURL } = require('../shared/newtab-template');
@@ -44,7 +44,6 @@ let seq = 0;
 let overlayActive = false; // 设置/下载面板打开时，隐藏原生 BrowserView 避免遮挡 UI
 let pendingSave = null;    // 等待用户在下载面板选择保存方式的请求 { url, wc, filename }
 
-const engines = new EngineManager();
 const downloads = new DownloadService();
 
 function newId() { return `t${++seq}-${Date.now().toString(36)}`; }
@@ -98,11 +97,6 @@ function createWindow() {
 
 // ---------- 标签页 ----------
 function createTab(url) {
-  // Firefox 版：网页交给安装包内置的 Gecko 窗口打开，外壳保留新标签页
-  if (isFirefoxKernel && url && !url.startsWith('data:')) {
-    engines.openExternal(url, 'firefox');
-    url = undefined;
-  }
   const id = newId();
   const isNewTab = !url;
   const view = new BrowserView({
@@ -144,15 +138,6 @@ function createTab(url) {
     notifyTabs();
   });
   view.webContents.on('context-menu', (_e, params) => showContextMenu(view, params));
-
-  if (isFirefoxKernel) {
-    // 地址栏搜索 / 新标签页搜索 / 链接跳转都转交内置 Firefox 内核打开
-    view.webContents.on('will-navigate', (e, u) => {
-      if (!u || u.startsWith('data:') || u === 'about:newtab') return;
-      e.preventDefault();
-      engines.openExternal(u, 'firefox');
-    });
-  }
 
   tabs.push(tab);
   if (tabs.length === 1) {
@@ -249,11 +234,6 @@ function navigate(input) {
     return;
   }
   const target = buildSearchURL(input, cfg.defaultSearchEngine);
-  if (target && isFirefoxKernel) {
-    // Firefox 版：把搜索/网址交给内置 Gecko 内核窗口打开
-    engines.openExternal(target, 'firefox');
-    return;
-  }
   if (target) tab.view.webContents.loadURL(target);
 }
 
@@ -312,13 +292,6 @@ function showContextMenu(view, params) {
     });
   }
   template.push({ type: 'separator' });
-  template.push({
-    label: i18n.t('menu.context.openWithEngine'),
-    submenu: engines.list().filter((e) => e.type === 'external' && e.available).map((e) => ({
-      label: `${e.name} (${e.kernel})`,
-      click: () => engines.openExternal(targetUrl, e.id),
-    })),
-  });
   template.push({ label: i18n.t('menu.context.inspect'), click: () => view.webContents.openDevTools({ mode: 'detach' }) });
   Menu.buildFromTemplate(template).popup();
 }
@@ -543,14 +516,33 @@ function registerIPC() {
   ipcMain.handle('i18n:t', (_e, key, args) => i18n.t(key, ...(args || [])));
   ipcMain.handle('i18n:dict', () => i18n.getDict());
   ipcMain.handle('search:engines', () => SEARCH_ENGINES);
+  ipcMain.handle('update:check', () => updater.check({ auto: false }));
+  ipcMain.handle('update:state', () => updater.getState());
   ipcMain.handle('search:default', () => getConfig().defaultSearchEngine || DEFAULT_ENGINE_ID);
 
   // 引擎
-  ipcMain.handle('engines:list', () => engines.list());
-  ipcMain.handle('engine:open-external', (_e, id) => {
-    const tab = getActive();
-    const url = tab?.url && tab.url !== 'about:newtab' ? tab.url : getConfig().homepage;
-    return engines.openExternal(url, id);
+  // 关于页：当前版本内嵌内核信息（每个安装包只内含一种内核，按 variant.json 决定）
+  ipcMain.handle('kernel:info', () => {
+    const k = VARIANT.kernel;
+    const arch = VARIANT.arch === 'ia32' ? 'x86' : (VARIANT.arch || process.arch || 'x64');
+    if (k === 'webview2') {
+      return {
+        kernel: 'webview2', name: 'WebView2', engine: 'Edge WebView2', arch,
+        tagZh: '系统运行时', tagEn: 'System runtime',
+        descZh: '轻量外壳 + 系统 Microsoft Edge WebView2 运行时。',
+        descEn: 'Lightweight shell using the system Microsoft Edge WebView2 runtime.',
+        detail: `Edge WebView2 · ${arch}`,
+        appVersion: app.getVersion(),
+      };
+    }
+    return {
+      kernel: 'chromium', name: 'Chromium', engine: 'Blink (Chromium)', arch,
+      tagZh: '内嵌 Blink', tagEn: 'Embedded Blink',
+      descZh: 'Electron 内嵌 Blink 渲染内核：标签页、下载面板、新标签页与设置全部原生集成在同一个窗口内。',
+      descEn: 'Blink rendering kernel embedded in Electron: tabs, download panel, new tab and settings are all native in one window.',
+      detail: `Chromium ${process.versions.chrome || ''} · Electron ${process.versions.electron || ''} · ${arch}`,
+      appVersion: app.getVersion(),
+    };
   });
 
   // 剪贴板（下载面板自动粘贴链接）
@@ -631,7 +623,12 @@ if (!gotLock) {
     registerIPC();
     await downloads.start();
     createWindow();
+    updater.init({ getWin: () => mainWindow });
     createTab();
+    // 启动后自动检查更新：有新版时自动下载当前版本对应的包并更新（可用 GOEXPLORER_NO_UPDATE=1 关闭）
+    if (app.isPackaged && VARIANT.version && !process.env.GOEXPLORER_DEMO && !process.env.GOEXPLORER_NO_UPDATE) {
+      setTimeout(() => { updater.check({ auto: true }).catch(() => {}); }, 6000);
+    }
     if (process.env.GOEXPLORER_DEMO && process.env.GOEXPLORER_DEMO_OUT) {
       require('./demo').run({
         getWin: () => mainWindow,

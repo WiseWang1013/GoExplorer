@@ -7,25 +7,33 @@
       'title.sub': '安装向导',
       'title.min': '最小化',
       'title.close': '关闭',
-      'choose.title': '选择你的 Go Explorer 版本',
-      'choose.subtitle': '按你的系统与内核偏好选择，安装程序会自动下载对应的自包含版本。',
-      'choose.platform': '运行平台',
-      'choose.kernel': '渲染内核',
-      'choose.dir': '安装位置',
+      'choose.title': '安装 Go Explorer',
+      'choose.subtitle': '选好系统和内核，剩下的交给我们：自动下载、自动安装。',
+      'choose.platform': '选择系统',
+      'choose.platformHint': '按电脑系统选择，不确定就选第一个',
+      'choose.kernel': '选择内核',
+      'choose.kernelHint': '每个版本自带内核，无需另装浏览器',
+      'choose.tip': '安装过程只会写入上面的安装位置，不往系统盘写文件；每个版本相互独立，可同时安装多个版本、互不干扰。',
+      'choose.location': '安装位置',
+      'choose.locationHint': '默认放在空间较大的磁盘，可自行修改',
+      'choose.dir': '安装到',
       'choose.browse': '浏览…',
       'choose.source': '下载源',
-      'choose.sourcePlaceholder': '自动选择（GitHub / Gitee），也可粘贴自定义镜像地址',
+      'choose.sourcePlaceholder': '自动选择（Gitee / GitHub 优先），也可粘贴自定义镜像地址',
       'choose.shortcut': '创建桌面快捷方式',
+      'choose.startmenu': '添加到开始菜单',
       'choose.install': '下载并安装',
       'mode.install': '安装',
       'mode.uninstall': '卸载',
       'uninstall.listTitle': '已安装的版本',
-      'uninstall.empty': '未检测到已安装的版本。安装完成后会显示在这里；也可以点“选择安装目录…”手动定位卸载。',
+      'uninstall.hint': '选中要卸载的版本，再点右下角「卸载所选」',
+      'uninstall.empty': '还没有安装任何版本。安装完成后会显示在这里；也可以点“选择安装目录…”手动定位卸载。',
       'uninstall.browse': '选择安装目录…',
       'uninstall.refresh': '刷新',
       'uninstall.action': '卸载所选',
       'uninstall.selectFirst': '请先选择一个已安装的版本',
       'uninstall.done': '已卸载：',
+      'foot.selected': '已选：',
       'progress.cancel': '取消',
       'progress.connecting': '正在连接下载源…',
       'progress.downloading': '正在下载',
@@ -33,6 +41,9 @@
       'progress.extracting': '正在解压到安装目录…',
       'progress.cached': '已找到本地缓存安装包，跳过下载',
       'progress.canceling': '正在取消…',
+      'progress.stepDownload': '下载',
+      'progress.stepVerify': '校验',
+      'progress.stepExtract': '解压',
       'done.title': '安装完成',
       'done.subtitle': 'Go Explorer 已准备就绪',
       'done.launch': '立即启动 Go Explorer',
@@ -45,25 +56,33 @@
       'title.sub': 'Setup',
       'title.min': 'Minimize',
       'title.close': 'Close',
-      'choose.title': 'Choose your Go Explorer edition',
-      'choose.subtitle': 'Pick your platform and rendering kernel. Setup downloads the matching self-contained package.',
-      'choose.platform': 'Platform',
-      'choose.kernel': 'Rendering kernel',
-      'choose.dir': 'Install location',
+      'choose.title': 'Install Go Explorer',
+      'choose.subtitle': 'Pick your system and kernel — setup downloads and installs everything automatically.',
+      'choose.platform': 'Choose your system',
+      'choose.platformHint': 'Not sure? Keep the first one.',
+      'choose.kernel': 'Choose a kernel',
+      'choose.kernelHint': 'Each edition bundles its own kernel — no extra browser needed.',
+      'choose.tip': 'Setup only writes to the install location above, never to your system drive. Editions are fully independent and can be installed side by side.',
+      'choose.location': 'Install location',
+      'choose.locationHint': 'Defaults to a drive with more free space.',
+      'choose.dir': 'Install to',
       'choose.browse': 'Browse…',
       'choose.source': 'Download source',
-      'choose.sourcePlaceholder': 'Automatic (GitHub / Gitee) or a custom mirror URL',
+      'choose.sourcePlaceholder': 'Automatic (Gitee / GitHub first) or a custom mirror URL',
       'choose.shortcut': 'Create desktop shortcut',
+      'choose.startmenu': 'Add Start Menu shortcut',
       'choose.install': 'Download & install',
       'mode.install': 'Install',
       'mode.uninstall': 'Uninstall',
       'uninstall.listTitle': 'Installed editions',
-      'uninstall.empty': 'No installed editions found. They will appear here after installation, or use “Choose install folder…” to locate one.',
+      'uninstall.hint': 'Select an edition, then click “Uninstall selected”.',
+      'uninstall.empty': 'Nothing installed yet. Installed editions will appear here, or use “Choose install folder…” to locate one.',
       'uninstall.browse': 'Choose install folder…',
       'uninstall.refresh': 'Refresh',
       'uninstall.action': 'Uninstall selected',
       'uninstall.selectFirst': 'Select an installed edition first',
       'uninstall.done': 'Uninstalled: ',
+      'foot.selected': 'Selected: ',
       'progress.cancel': 'Cancel',
       'progress.connecting': 'Connecting to download source…',
       'progress.downloading': 'Downloading',
@@ -71,6 +90,9 @@
       'progress.extracting': 'Extracting to install folder…',
       'progress.cached': 'Using cached package, skipping download',
       'progress.canceling': 'Canceling…',
+      'progress.stepDownload': 'Download',
+      'progress.stepVerify': 'Verify',
+      'progress.stepExtract': 'Extract',
       'done.title': 'Installation complete',
       'done.subtitle': 'Go Explorer is ready to go',
       'done.launch': 'Launch Go Explorer now',
@@ -85,8 +107,7 @@
     x64: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/></svg>',
     x86: '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9.5 3.5v2M14.5 3.5v2M9.5 18.5v2M14.5 18.5v2M3.5 9.5h2M3.5 14.5h2M18.5 9.5h2M18.5 14.5h2"/></svg>',
     win7x64: '<svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M7 6.7h.01M9.6 6.7h.01"/></svg>',
-    chromium: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.6 3.6 5.6 3.6 8.5s-1 5.9-3.6 8.5c-2.6-2.6-3.6-5.6-3.6-8.5s1-5.9 3.6-8.5z"/></svg>',
-    firefox: '<svg viewBox="0 0 24 24"><path d="M19.8 13.6A8 8 0 1020 12"/><path d="M12 8.6a3.4 3.4 0 103.4 3.4"/><path d="M16.6 3.6c-2.4 1.5-3.9 3.3-4.6 5.2"/></svg>',
+    chromium: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.4"/><path d="M12 3.5a8.5 8.5 0 018.5 8.5h-5.1M3.5 12a8.5 8.5 0 008.5 8.5l2.6-4.5M20.5 12a8.5 8.5 0 01-8.5 8.5"/></svg>',
     webview2: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 8.5h18M12.5 11l-2.2 3.4h3.4l-2.2 3.4"/></svg>',
   };
 
@@ -94,7 +115,7 @@
     {
       key: 'win-x64', folder: 'x64', icon: ICONS.x64,
       title: { 'zh-CN': 'x64 · 64 位', 'en-US': 'x64 · 64-bit' },
-      sub: { 'zh-CN': 'Windows 10 / 11', 'en-US': 'Windows 10 / 11' },
+      sub: { 'zh-CN': 'Windows 10 / 11（推荐）', 'en-US': 'Windows 10 / 11 (recommended)' },
     },
     {
       key: 'win-x86', folder: 'x86', icon: ICONS.x86,
@@ -111,18 +132,13 @@
   const KERNELS = [
     {
       key: 'chromium', name: 'Chromium', icon: ICONS.chromium,
-      tag: { 'zh-CN': '内置 Blink', 'en-US': 'Bundled Blink' },
-      sub: { 'zh-CN': 'Electron 内嵌内核 · 功能最完整，标签页、下载面板、新标签页全都有', 'en-US': 'Embedded Electron kernel · full tab bar, download panel and new tab' },
-    },
-    {
-      key: 'firefox', name: 'Firefox', icon: ICONS.firefox,
-      tag: { 'zh-CN': '内置 Gecko', 'en-US': 'Bundled Gecko' },
-      sub: { 'zh-CN': '内置 Firefox ESR 便携内核，独立配置目录，不依赖系统已装浏览器', 'en-US': 'Bundled Firefox ESR runtime with isolated profile; no system Firefox needed' },
+      tag: { 'zh-CN': '推荐', 'en-US': 'Recommended' }, hot: true,
+      sub: { 'zh-CN': '内置 Blink 内核，功能完整：标签页、下载面板、新标签页全都有', 'en-US': 'Bundled Blink kernel · full tab bar, download panel and new tab' },
     },
     {
       key: 'webview2', name: 'WebView2', icon: ICONS.webview2,
-      tag: { 'zh-CN': '极致轻量', 'en-US': 'Ultra light' },
-      sub: { 'zh-CN': '约 1 MB 原生外壳 + 系统 WebView2 运行时（Win11 内置），包体最小', 'en-US': '~1 MB native shell + system WebView2 runtime (built into Win11)' },
+      tag: { 'zh-CN': '极致轻量', 'en-US': 'Ultra light' }, hot: false,
+      sub: { 'zh-CN': '约 1 MB 原生外壳 + 系统 WebView2 运行时（Win11 内置）', 'en-US': '~1 MB native shell + system WebView2 runtime (built into Win11)' },
     },
   ];
 
@@ -185,6 +201,21 @@
     $('dir-input').value = state.installDir;
   }
 
+  function updateSummary() {
+    const el = $('foot-summary');
+    if (!el) return;
+    if (state.mode !== 'install') { el.textContent = ''; return; }
+    const a = ARCHS.find((x) => x.key === state.arch);
+    const k = KERNELS.find((x) => x.key === state.kernel);
+    const pkg = pkgFor(state.arch, state.kernel);
+    const sizeTxt = pkg ? t('size.about').replace('{size}', fmtSizeCompact(pkg.size)) : '';
+    const parts = [];
+    if (k) parts.push(k.name);
+    if (a) parts.push(a.title[state.lang]);
+    if (sizeTxt) parts.push(sizeTxt);
+    el.innerHTML = `${t('foot.selected')}<b>${parts.join(' · ')}</b>`;
+  }
+
   function renderArchCards() {
     const wrap = $('arch-cards');
     wrap.innerHTML = '';
@@ -206,6 +237,7 @@
         renderArchCards();
         renderKernelCards();
         updateDefaultDir();
+        updateSummary();
         hideMsg();
       });
       wrap.appendChild(el);
@@ -231,14 +263,14 @@
       let sub = k.sub[state.lang];
       if (!available) {
         sub = state.lang === 'zh-CN'
-          ? '该平台暂无此内核版本（Win7/8 没有系统 WebView2 运行时），请选择 Chromium 或 Firefox'
-          : 'Not available for this platform (no system WebView2 on Win7/8). Pick Chromium or Firefox.';
+          ? '该平台不支持（Win7 / 8 没有系统 WebView2 运行时）'
+          : 'Not available on this platform (no system WebView2 on Win7/8)';
       }
-      const sizeLine = available ? `<span class="card-size">${t('size.about').replace('{size}', fmtSizeCompact(pkg.size))}</span>` : '';
+      const sizeLine = available ? `<span class="card-meta"><span class="card-size">${t('size.about').replace('{size}', fmtSizeCompact(pkg.size))}</span></span>` : '';
       el.innerHTML = `
         <span class="card-icon">${k.icon}</span>
         <span class="card-body">
-          <span class="card-title">${k.name}<span class="tag">${k.tag[state.lang]}</span></span>
+          <span class="card-title">${k.name}<span class="tag${k.hot ? ' hot' : ''}">${available ? k.tag[state.lang] : (state.lang === 'zh-CN' ? '不支持' : 'Unavailable')}</span></span>
           <span class="card-sub">${sub}</span>
           ${sizeLine}
         </span>
@@ -250,6 +282,7 @@
           renderArchCards();
           renderKernelCards();
           updateDefaultDir();
+          updateSummary();
           hideMsg();
         });
       }
@@ -284,6 +317,18 @@
     $('p-percent').textContent = Math.round(p) + '%';
   }
 
+  /** 进度步骤条：active = 当前阶段，done = 已完成 */
+  function setTrack(phase) {
+    const order = ['download', 'verify', 'extract'];
+    const idx = phase === 'connecting' || phase === 'download' ? 0 : phase === 'verify' ? 1 : phase === 'extract' ? 2 : phase === 'done' ? 3 : 0;
+    order.forEach((name, i) => {
+      const el = $(`st-${name}`);
+      if (!el) return;
+      el.classList.toggle('done', i < idx);
+      el.classList.toggle('active', i === idx);
+    });
+  }
+
   function applyProgress(p) {
     const kernelMeta = KERNELS.find((k) => k.key === state.kernel);
     const archMeta = ARCHS.find((a) => a.key === state.arch);
@@ -291,6 +336,7 @@
     const pkg = pkgFor(state.arch, state.kernel);
     $('p-title').textContent = `${t('progress.downloading')} ${label}`;
     $('p-file').textContent = pkg ? pkg.file : '';
+    setTrack(p.phase);
     if (p.phase === 'connecting') {
       $('p-status').textContent = `${t('progress.connecting')} ${p.url || ''}`;
       setBar(0);
@@ -323,11 +369,13 @@
     setBar(0);
     $('p-detail').textContent = '';
     $('p-status').textContent = '';
+    setTrack('connecting');
     showStep('progress');
     const res = await window.setup.install({
       variant: variantKey(),
       dir: state.installDir,
       desktopShortcut: $('shortcut-check').checked,
+      startMenuShortcut: $('startmenu-check').checked,
       source: $('source-input').value.trim(),
     });
     state.installing = false;
@@ -355,7 +403,6 @@
   }
 
   function kernelOfVariant(variant) {
-    if (String(variant).includes('firefox')) return 'firefox';
     if (String(variant).includes('webview2')) return 'webview2';
     return 'chromium';
   }
@@ -399,9 +446,10 @@
     $('pane-install').classList.toggle('active', mode === 'install');
     $('pane-uninstall').classList.toggle('active', mode === 'uninstall');
     $('install-btn').classList.toggle('hidden', mode !== 'install');
-    $('shortcut-wrap').classList.toggle('hidden', mode !== 'install');
+    $('foot-checks').classList.toggle('hidden', mode !== 'install');
     $('uninstall-btn').classList.toggle('hidden', mode !== 'uninstall');
     hideMsg();
+    updateSummary();
     if (mode === 'uninstall') loadInstalled();
   }
 
@@ -433,11 +481,10 @@
       state.info = { version: '1.0.0-beta.1', packages: {}, defaultRoot: 'D:\\Go Explorer' };
     }
     const rawVer = state.info.version || '1.0.0-beta.1';
-    const ver = /beta/i.test(rawVer) ? rawVer.replace(/-?beta\.?/i, ' Beta ').replace(/[-.]+$/, '').trim() : rawVer + ' Beta';
+    const ver = /beta/i.test(rawVer) ? rawVer.replace(/-?beta(\.\d+)?/i, ' Beta').trim() : rawVer + ' Beta';
     $('ver-pill').textContent = ver;
 
-    const pkgs = state.info.packages || {};
-    state.arch = (pkgs['win-x64-chromium'] || pkgs['win-x64-firefox'] || pkgs['win-x64-webview2']) ? 'win-x64' : 'win-x64';
+    state.arch = 'win-x64';
     state.kernel = 'chromium';
     ensureKernelAvailable();
 
@@ -445,6 +492,7 @@
     renderArchCards();
     renderKernelCards();
     updateDefaultDir();
+    updateSummary();
 
     $('browse-btn').addEventListener('click', async () => {
       const picked = await window.setup.chooseDir(state.installDir);
@@ -491,6 +539,7 @@
       renderArchCards();
       renderKernelCards();
       renderInstalled();
+      updateSummary();
       hideMsg();
     });
     $('min-btn').addEventListener('click', () => window.setup.minimize());
@@ -498,14 +547,15 @@
     $('dir-input').addEventListener('focus', (e) => e.target.blur());
     window.setup.onProgress(applyProgress);
 
-    // 调试定位：?arch=win-x86&kernel=firefox&mode=uninstall
+    // 调试定位：?arch=win-x86&kernel=webview2&mode=uninstall
     const q = new URLSearchParams(location.search);
     if (q.get('arch') && ARCHS.some((a) => a.key === q.get('arch'))) state.arch = q.get('arch');
-    if (q.get('kernel')) state.kernel = q.get('kernel');
+    if (q.get('kernel') && KERNELS.some((k) => k.key === q.get('kernel'))) state.kernel = q.get('kernel');
     ensureKernelAvailable();
     renderArchCards();
     renderKernelCards();
     updateDefaultDir();
+    updateSummary();
     if (q.get('source')) $('source-input').value = q.get('source');
     if (q.get('mode') === 'uninstall') setMode('uninstall');
   }

@@ -245,6 +245,35 @@ body.theme-dark .tab:hover { background: rgba(255,255,255,.1); }
 .about-card p { color: var(--muted); font-size: 12px; line-height: 1.7; margin: 0 0 12px; }
 .about-version { color: var(--muted); font-size: 11px; }
 
+
+.about-kernel-title { margin: 16px 0 8px; font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: .2px; }
+.kernel-card {
+  display: flex; align-items: flex-start; gap: 14px; padding: 16px;
+  border: 1px solid var(--border); border-radius: 12px; margin-bottom: 14px; background: var(--card, transparent);
+}
+.kernel-card .kc-icon {
+  width: 46px; height: 46px; border-radius: 12px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+}
+.kernel-card .kc-icon svg { width: 28px; height: 28px; }
+.kernel-card .kc-chromium { color: #1a73e8; background: rgba(26,115,232,.10); }
+.kernel-card .kc-webview2 { color: #0a84ff; background: rgba(10,132,255,.10); }
+.kernel-card .kc-body { flex: 1; min-width: 0; }
+.kernel-card .kc-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.kernel-card .kc-engine { margin-top: 3px; font-size: 12px; color: var(--text); }
+.kernel-card .kc-desc { margin-top: 6px; font-size: 12px; line-height: 1.65; color: var(--muted); }
+.kernel-card .kc-meta { margin-top: 8px; font-size: 11px; color: var(--muted); opacity: .92; }
+
+
+.update-card {
+  display: flex; align-items: center; gap: 12px; padding: 14px 16px;
+  border: 1px solid var(--border); border-radius: 12px; margin-bottom: 14px;
+}
+.update-card .update-info { flex: 1; min-width: 0; }
+.update-card .kc-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.update-card .kc-desc { margin-top: 4px; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.update-card .btn { flex: none; padding: 6px 12px; font-size: 12px; }
+
 /* 滚动条 */
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; }

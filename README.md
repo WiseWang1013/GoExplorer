@@ -15,7 +15,7 @@
 | 浏览器内核 | Electron 45 内置 Chromium（Blink） | 内嵌渲染，标签页用 `BrowserView` 实现 |
 | 界面 | HTML + CSS + JavaScript | 仿 Chrome 的标签栏 / 地址栏 / 下载面板 |
 | 下载服务 | Go 1.27（纯标准库） | 独立进程，多连接分块并行、断点续传、暂停/恢复 |
-| 引擎调度 | JavaScript | 内嵌 Blink + 外部引擎（Firefox/Gecko、Edge、Chrome 等）检测与打开 |
+| 引擎调度 | JavaScript | 内嵌 Blink（Chromium 版本）；WebView2 版本为 .NET 轻量外壳 |
 
 **进程模型：**
 
@@ -23,7 +23,7 @@
 ┌──────────────────────────────────────────────┐
 │  Electron 主进程 (Node.js)                    │
 │  ├─ 窗口 / 标签页 (BrowserView × N)           │
-│  ├─ 引擎管理器 (EngineManager)               │
+│  ├─ 自动更新器 (updater)                      │
 │  └─ IPC 桥接 (preload contextBridge)         │
 ├──────────────────────────────────────────────┤
 │  渲染进程 (UI, Chrome 风格)                   │
@@ -39,15 +39,13 @@
 
 ---
 
-## 二、关于"多内核"的重要说明
+## 二、关于"多内核"的说明
 
-你希望同时包含 Chromium 与 Firefox 内核。这里如实说明工程约束：
+- **Chromium(Blink)**：真正内嵌的浏览内核（Electron 内嵌 Blink），标签页都在它上面渲染，是主推版本。
+- **Edge WebView2**：约 0.3 MB 的 .NET 原生外壳 + 系统 WebView2 运行时（Win11 内置），极致轻量，作为可选变体提供。
+- **Firefox(Gecko)**：经过评估已**下线**。Gecko 是独立的多进程渲染引擎，无法真正塞进 Electron 窗口内（之前的方案只能另开内置 Gecko 窗口），不符合"内核内嵌在浏览器里"的定位，因此自 1.0.0 Beta 起不再构建、不再在安装向导中提供，相关代码与运行时已移除。
 
-- **Chromium(Blink)**：已真正内嵌，是默认的浏览内核，标签页都在它上面渲染。
-- **Firefox(Gecko)**：Gecko 是独立的多进程渲染引擎，**无法塞进 Electron 窗口内**。本项目采用务实做法：自动检测系统已安装的 Firefox / Edge / Chrome / Brave / Vivaldi / Opera，右键菜单或设置面板里可"用其他引擎打开当前页面"。这是主流多引擎浏览器的常见折中方案。
-- **扩展点**：`src/main/engine-manager.js` 的 `register()` 预留了接口，未来可接入 CEF、GeckoView 等内嵌适配器，无需改动 UI 层。
-
-如果你要的是"一个窗口内左右两个标签分别用 Blink 和 Gecko 渲染"，那需要 C++/Rust 级别的自研外壳（如基于 GeckoView + CEF 双引擎），不是一天能落地的量级——这也是业界极少见真正双内核浏览器的原因。
+1.0.0 Beta 提供 **Chromium × 3 平台 + WebView2 × 2 平台** 共 5 个变体，每个安装包都自带（或使用系统内置的）对应内核，不依赖用户电脑上已装的浏览器。
 
 ---
 
@@ -253,64 +251,60 @@ D:/app/GoExplorer/
 
 ---
 
-## 十一、1.0.0 Beta：多架构 × 多内核版本与统一安装向导
+## 十一、1.0.0 Beta：多架构版本、全新安装向导与自动更新
 
-自 `1.0.0-beta.1` 起，新增 **Firefox(Gecko)** 与 **Edge WebView2** 内核版本，并覆盖 x64 / x86(32 位) / Win7-8 兼容平台；**每个包都自带对应内核**（Firefox 版内置 Firefox ESR 便携运行时 + 独立 profile），不再依赖用户电脑上已安装的浏览器。同时提供统一安装向导（既安装也可卸载）。
+自 `1.0.0-beta.1` 起，提供 **Chromium（内嵌 Blink）** 与 **Edge WebView2（轻量外壳）** 两种内核，覆盖 x64 / x86(32 位) / Win7-8 兼容平台，共 5 个变体；**每个包都自带对应内核**，不依赖用户电脑上已装的浏览器。配套全新的统一安装向导（安装 + 卸载），浏览器内置自动更新。
 
 ### 版本矩阵（`dist-packages/`，全部 < 1GB）
 
 | 文件 | 平台 | 内核 | 大小 | 说明 |
 |---|---|---|---|---|
-| `GoExplorer-Setup-1.0.0-beta.1.exe` | 统一安装向导 | — | 101 MB | 选平台/内核 → 在线下载 → 安装 / 卸载 |
-| `GoExplorer-1.0.0-beta.1-win-x64-chromium.zip` | x64（Win10/11） | Blink (Chromium) | 153 MB | Electron 45 内嵌内核 |
-| `GoExplorer-1.0.0-beta.1-win-x64-firefox.zip` | x64（Win10/11） | Gecko (Firefox) | 280 MB | 内置 Firefox ESR 153 便携运行时 |
+| `GoExplorer-Setup-1.0.0-beta.1.exe` | 统一安装向导 | — | ~93 MB | 选系统/内核 → 在线下载 → 安装 / 卸载 |
+| `GoExplorer-1.0.0-beta.1-win-x64-chromium.zip` | x64（Win10/11） | Blink (Chromium) | ~154 MB | Electron 45 内嵌内核 |
 | `GoExplorer-1.0.0-beta.1-win-x64-webview2.zip` | x64（Win10/11） | Edge WebView2 | 0.3 MB | .NET Framework WinForms 外壳 + 系统 WebView2 运行时 |
-| `GoExplorer-1.0.0-beta.1-win-x86-chromium.zip` | x86 32 位（Win7~Win11） | Blink (Chromium) | 91 MB | Electron 22.3.27 ia32 |
-| `GoExplorer-1.0.0-beta.1-win-x86-firefox.zip` | x86 32 位（Win7~Win11） | Gecko (Firefox) | 202 MB | 内置 Firefox ESR 153 (win32) |
+| `GoExplorer-1.0.0-beta.1-win-x86-chromium.zip` | x86 32 位（Win7~Win11） | Blink (Chromium) | ~91 MB | Electron 22.3.27 ia32 |
 | `GoExplorer-1.0.0-beta.1-win-x86-webview2.zip` | x86 32 位（Win10/11） | Edge WebView2 | 0.3 MB | 轻量外壳 |
-| `GoExplorer-1.0.0-beta.1-win7x64-chromium.zip` | Win7/8 64 位 | Blink (Chromium) | 97 MB | Electron 22.3.27 x64 |
-| `GoExplorer-1.0.0-beta.1-win7x64-firefox.zip` | Win7/8 64 位 | Gecko (Firefox) | 178 MB | 内置 Firefox ESR 115（最后支持 Win7/8） |
-| `manifest.json` | — | — | 2.4 KB | 文件名 / 大小 / SHA-256 |
+| `GoExplorer-1.0.0-beta.1-win7x64-chromium.zip` | Win7/8 64 位 | Blink (Chromium) | ~97 MB | Electron 22.3.27 x64 |
+| `manifest.json` | — | — | ~1.5 KB | 文件名 / 大小 / SHA-256 |
 
-说明：Electron 45 已不提供 32 位 Windows 构建，因此 x86 与 Win7/8 包采用最后支持 Win7/8 且仍提供 ia32 的 Electron 22.3.27；x86 包在 Win7~Win11 的 32 位系统均可运行。WebView2 版依赖系统 WebView2 运行时（Win11 内置、Win10 可装），Win7/8 不提供该内核（安装向导中自动禁用并说明）。
+说明：Electron 45 已不提供 32 位 Windows 构建，因此 x86 与 Win7/8 包采用最后支持 Win7/8 且仍提供 ia32 的 Electron 22.3.27。WebView2 版依赖系统 WebView2 运行时（Win11 内置、Win10 可装），Win7/8 不提供该内核（安装向导自动禁用并标注"不支持"）。Firefox(Gecko) 版本已下线。
 
 ### 代码结构变更
 
-- `src/main/variant.js`：读取 `resources/variant.json`（打包时写入 `kernel/arch/flavor/version`），开发时可用 `GOEXPLORER_KERNEL=firefox` 模拟。
-- `src/main/engine-manager.js`：优先识别安装包内置 `resources/runtime/firefox/firefox.exe`（标记 `bundled:true`），使用独立 profile `<userData>/firefox-profile`（首次自动写 `user.js` 关闭首次运行与默认浏览器检查）；没有内置运行时回退系统 Firefox。可用 `GOEXPLORER_FIREFOX_EXE` 覆盖路径。
-- `src/main/index.js`：Firefox 内核版下，地址栏搜索 / 新标签页搜索 / 链接跳转统一交给内置 Gecko 窗口打开（外壳保留新标签页与下载面板）；打包版把 `userData` 指向安装目录 `data/`（便携化，不写 C 盘用户目录）。
-- `src/main/download-service.js`：Go 下载服务从 `resources/bin/goexplorer-download.exe` 解析；打包版按内核/架构分配独立端口（Chromium x64 18765 / x86 18766；Firefox x64 18775 / x86 18776），避免多版本并存时复用错实例。
-- `src/webview2/GoExplorer.WebView2/`：WebView2 内核版原生外壳（C# WinForms，`net48` + `Microsoft.Web.WebView2 1.0.4314.35`，Win11 自带 .NET Framework 4.8）。无边框自绘标题栏/工具栏、地址栏搜索、新标签页（Bing/Google/DuckDuckGo/百度/GitHub/Bilibili 快捷方式）、前进后退刷新主页、WebView2 下载拦截到系统“下载”文件夹、下载按钮打开下载目录；WebView2 数据放程序目录 `data/webview2/EBWebView`（便携）。
-- `scripts/build-variants.js`：一键生成全部 8 个变体 zip。Electron 版通过 electron-builder（`target: dir`，自带图标/版本资源，按变体使用 Electron 45.8.2 或 22.3.27 缓存）生成 `win-unpacked` 后用 7za 压缩；WebView2 版 `dotnet build -c Release -p:Platform=x64|x86` 后打包输出；同时生成 `dist-packages/manifest.json`。
-- `scripts/build-setup.js`：复制 manifest/图标/7za 并打包统一安装向导到 `dist-packages/`。
-- `scripts/test-variants.js`：全变体端到端自测脚本（真实走安装向导的下载→校验→解压→启动冒烟→卸载）。
-- `installer/`：统一安装向导（Electron portable，101 MB）。
+- `src/main/variant.js`：读取 `resources/variant.json`（打包时写入 `kernel/arch/platform/version`），内核仅 `chromium` / `webview2`。
+- `src/main/index.js`：打包版把 `userData` 指向安装目录 `data/`（便携化，不写 C 盘用户目录）；`kernel:info` 供设置 → 关于页显示当前版本内嵌内核（图标 + 引擎信息）。移除了 Firefox 外壳跳转逻辑与外部引擎列表。
+- `src/main/updater.js`：**自动更新**。启动 6 秒后自动检查 Gitee / GitHub 最新 Release 的 `manifest.json`（Node `https` 直连，不经过系统代理，带连接/卡死/龟速保护），按语义化版本比较；发现新版本时自动选择当前变体（`manifest.packages["<platform>-<kernel>"]`）对应的安装包，Gitee 大包按分卷下载拼接，校验 SHA-256 → `7za.exe` 解压到 `<安装目录父级>/.goexplorer-update-<版本>/stage` → 启动隐藏 PowerShell 助手等待退出后用 `robocopy /MIR /XD data` 覆盖程序文件（保留 `data/` 用户数据）并重新启动，随后清理临时目录。设置 → 关于 → 软件更新可查看状态/手动检查（IPC：`update:check` / `update:state` / 事件 `update:state`）。测试开关：`GOEXPLORER_NO_UPDATE=1` 关闭自动检查，`GOEXPLORER_DEMO=1` 演示模式不检查。
+- `src/main/download-service.js`：Go 下载服务从 `resources/bin/goexplorer-download.exe` 解析；打包版启动时探测空闲端口（首选 Chromium x64 18765 / x86 18766，被占用则顺延重试），每个实例独占自己的服务进程，多版本同时运行互不干扰；本地 HTTP 请求用 Node 原生 `http` 模块实现（兼容 Electron 22 的 Node 16，无全局 `fetch`）。
+- `src/renderer/`：设置页移除「渲染引擎」，改为在「关于」内展示「内嵌内核」卡片与「软件更新」卡片。
+- `src/webview2/GoExplorer.WebView2/`：WebView2 原生外壳（C# WinForms，`net48` + `Microsoft.Web.WebView2 1.0.4314.35`），WebView2 数据放程序目录 `data/webview2/EBWebView`（便携）。
+- `scripts/build-variants.js`：一键生成全部 5 个变体 zip 与 `manifest.json`（Electron 版经 electron-builder `dir` 构建后 7za 压缩，附带按架构选择的 `7za.exe` 供自动更新解压；WebView2 版 `dotnet build` 后打包）。
+- `scripts/build-setup.js`：复制 manifest / 图标 / 7za 并打包统一安装向导到 `dist-packages/`。
+- `scripts/test-variants.js`：全变体端到端自测（真实走安装向导的下载 → 校验 → 解压 → 启动冒烟 → 卸载）。
+- `scripts/test-coexist.js`：多版本共存自测（同时安装多个变体并同时启动，校验独立 `data/` 与独立下载服务端口，卸载其一不影响其余）。
+- `scripts/test-update.js`：自动更新端到端自测（模拟旧版本客户端，验证自动检查 → 下载对应包 → 校验 → 覆盖 → 重启 → 保留 `data/`）。
+- `installer/`：统一安装向导（Electron portable）。
 
-### 统一安装向导
+### 统一安装向导（全新设计）
 
-- **设计**：与浏览器本体一致的白底 + `#1a73e8` 强调色 + 线性 SVG 图标、卡片式选择、标题栏可拖动，支持中/英切换。
-- **安装**：选择运行平台（x64 / x86 / Win7-8 兼容）× 渲染内核（Chromium / Firefox / WebView2，显示大小与说明；不可用项自动禁用）→ 安装位置（默认 `D:\Go Explorer\<内核 平台>`，无 D 盘回退用户目录）→ 可选桌面快捷方式 → 下载并安装。
-- **在线下载**：依次尝试 GitHub Releases → Gitee Releases（`installer/sources.js`），也支持自定义下载源输入框；流式写入并显示进度/速度，完成后校验 SHA-256，再调用内置 `7za.exe` 解压；下载缓存放 `<安装目录父级>\.goexplorer-cache`，完成后清理。
-- **卸载**：顶部「安装 / 卸载」切换。卸载页列出已安装版本（扫描默认根目录 + 历史记录），支持“选择安装目录…”定位；确认后自动结束该目录所有进程（Go Explorer、内置 Firefox 子进程、命令行引用该目录的 WebView2 子进程）→ 删除快捷方式 → 删除注册表项 → 重试删除安装目录（等待子进程释放文件锁）。
-- **独立卸载入口**：安装目录内生成 `Uninstall Go Explorer.cmd`（编码 PowerShell 自删除脚本），并登记 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\GoExplorer-<variant>`，可在 Windows“已安装的应用”中卸载。
-- **自动化验证钩子**：`GOEXPLORER_SETUP_TEST="<variant>|<dir>"`（直接安装）、`GOEXPLORER_SETUP_UNINSTALL_TEST="<dir>"`（直接卸载）、`GOEXPLORER_SETUP_SHOT="<png>"`（截图）、`GOEXPLORER_PKG_BASE="<url>"`（指定下载源）。
+- **界面**：浅蓝灰底 + 白色圆角卡片 + 渐变蓝主色，三步式清晰布局 —— ① 选择系统（x64 / x86 32 位 / Win7 8 兼容，卡片带图标与适用系统说明）→ ② 选择内核（Chromium「推荐」/ WebView2「极致轻量」，显示预计大小；当前平台不支持的组合自动置灰并标注原因）→ ③ 安装位置与下载源（默认 `D:\Go Explorer\<内核 平台>`，可浏览修改；底部小提示说明只写入所选目录、多版本互不干扰）。底部固定显示"已选：内核 · 平台 · 大小"摘要与桌面快捷方式 / 开始菜单两个勾选项，右侧主按钮「下载并安装」。
+- **进度页**：下载 → 校验 → 解压 三段步骤条 + 大号百分比 + 进度条 + 已下载/总大小/实时速度，可取消。
+- **完成页**：绿色对勾动画、安装路径、可选立即启动、完成按钮。
+- **安装 / 卸载**：顶部胶囊切换。卸载页列出已安装版本（扫描默认根目录 + 历史记录），支持"选择安装目录…"；卸载时结束该目录所有进程 → 删除桌面与开始菜单快捷方式（开始菜单目录空了则一并移除）→ 删除注册表项 → 重试删除安装目录。
+- **下载源**：`installer/sources.js` 依次尝试 Gitee 主仓 → GitHub（均支持自定义下载源输入框）；Gitee 单附件 100MB 上限：大包自动切分 `.part01/.part02…`（92MB/卷），安装向导与自动更新均支持分卷下载拼接并做整体 SHA-256 校验。直连下载（`no-proxy-server`），单源 15 秒无数据或速度过低自动切换下一源。
+- **独立卸载入口**：安装目录内生成 `Uninstall Go Explorer.cmd`，并登记 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\GoExplorer-<variant>`，可在 Windows“已安装的应用”中卸载。
+- **自动化验证钩子**：`GOEXPLORER_SETUP_TEST="<variant>|<dir>"`、`GOEXPLORER_SETUP_UNINSTALL_TEST="<dir>"`、`GOEXPLORER_SETUP_SHOT="<png>"`、`GOEXPLORER_PKG_BASE="<url>"`、`GOEXPLORER_SETUP_DEMO_OUT` / `GOEXPLORER_SETUP_DEMO_DIR`（演示录制）。
 
 ### 下载源与仓库
 
 - GitHub：https://github.com/WiseWang1013/GoExplorer （Release `v1.0.0-beta.1`）
-- Gitee：https://gitee.com/WiseWang1013/go-explorer （发行版 `v1.0.0-beta.1`）
-- 安装向导默认下载源：
-  - `https://github.com/WiseWang1013/GoExplorer/releases/download/v1.0.0-beta.1`
-  - `https://gitee.com/WiseWang1013/go-explorer/releases/download/v1.0.0-beta.1`
+- Gitee：https://gitee.com/WiseWang1013/go-explorer （发行版 `v1.0.0-beta.1`，含分卷附件）
+- 安装向导与自动更新的默认下载源顺序：Gitee 主仓 → GitHub。
 
 ### 1.0.0-beta.1 验证记录
 
-- 构建：8 个变体 zip + manifest + 安装向导全部产出；单个包最大 280 MB（远小于 1GB），全量约 1.1GB。
-- 端到端全量测试（`scripts/test-variants.js`，本地源经真实安装向导下载/校验/解压）：**8/8 通过**：
-  - 安装：全部 8 个变体下载、SHA-256 校验、解压成功（安装耗时 1–7 秒/本地源）。
-  - 启动冒烟：6 个 Electron 版进程存活且 Go 下载服务 `/api/health` 正常（含 ia32 的 386 Go 服务）；3 个 Firefox 版检测到 8–10 个内置 Gecko 进程存活（启动器进程会立即退出，真正浏览器进程为子进程）；2 个 WebView2 版外壳进程存活。
-  - 卸载：全部 8 个变体在**运行中**执行卸载均成功结束进程并完整删除安装目录，无残留。
-- 测试完成后已卸载全部测试安装，未在系统中保留任何已安装版本或 Firefox 安装（测试用的临时 Firefox 进程、项目内解压运行时、C 盘 Mozilla 空目录已清理）。
-- 安装包体积：每个版本均 < 1GB（最大 280 MB）。
-- Go 服务：`GOARCH=386` 交叉编译 7.2 MB 成功，x86 变体健康检查通过。
-
+- 构建：5 个变体 zip + manifest + 安装向导全部产出；单个包最大约 154 MB（远小于 1GB），5 个包 + 安装向导合计约 436 MB，可完整放入 Gitee 单仓库 1GB 配额。
+- 端到端全量测试（`scripts/test-variants.js`，本地源经真实安装向导下载/校验/解压）：**5/5 通过** —— 安装成功、Electron 变体 Go 下载服务 `/api/health` 正常、WebView2 外壳进程存活、运行中卸载目录清除干净。
+- 多版本共存测试（`scripts/test-coexist.js`）：同时安装并启动多个变体，各自 `data/` 独立、下载服务端口互不相同，卸载其中一个不影响其余。
+- 自动更新测试（`scripts/test-update.js`）：旧版本客户端启动后自动从 Gitee 下载当前变体对应的新版本包（分卷拼接 + SHA-256 校验），解压覆盖后自动重启，版本号更新且 `data/` 用户数据保留。
+- Gitee 分卷下载：真实从 Gitee 分卷下载拼接 + SHA-256 校验通过。
+- 清理：Firefox 版本相关的安装包、运行时、桌面与开始菜单快捷方式、`%APPDATA%/Mozilla`、`%LOCALAPPDATA%/Mozilla` 残留均已清除。

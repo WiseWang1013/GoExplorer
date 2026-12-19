@@ -6,7 +6,6 @@ const path = require('path');
 const { app } = require('electron');
 const { DEFAULT_ENGINE_ID } = require('../shared/search-engines');
 const { DEFAULT_SHORTCUTS } = require('../shared/newtab-template');
-const { VARIANT } = require('./variant');
 
 const CONFIG_FILE = path.join(app.getPath('userData'), 'config.json');
 
@@ -15,7 +14,7 @@ const DEFAULTS = {
   homepage: 'about:newtab',               // 主页（默认打开内嵌新标签页）
   downloadDir: path.join(app.getPath('userData'), 'downloads'), // 下载目录
   connections: 8,                          // 单任务下载连接数
-  defaultEngine: VARIANT.kernel === 'firefox' ? 'firefox' : 'chromium', // 默认渲染引擎
+  defaultEngine: 'chromium',               // 渲染引擎（仅内嵌 Chromium）
   theme: 'light',                          // 界面主题: light / dark / system
   language: 'zh-CN',                       // 界面语言: zh-CN / en-US
   shortcuts: DEFAULT_SHORTCUTS,            // 新标签页自定义快捷方式

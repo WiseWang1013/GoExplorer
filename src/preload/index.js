@@ -42,9 +42,13 @@ contextBridge.exposeInMainWorld('goExplorer', {
   // i18n
   getLocaleDict: () => call('i18n:dict'),
 
-  // 渲染引擎
-  getRenderEngines: () => call('engines:list'),
-  openWithEngine: (id) => call('engine:open-external', id),
+  // 当前版本内嵌内核信息（关于页展示）
+  getKernelInfo: () => call('kernel:info'),
+
+  // 自动更新
+  checkUpdate: () => call('update:check'),
+  getUpdateState: () => call('update:state'),
+  onUpdateState: (cb) => listen('update:state', cb),
 
   // 下载
   readClipboard: () => call('clipboard:read'),
