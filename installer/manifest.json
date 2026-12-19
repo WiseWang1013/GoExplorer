@@ -1,0 +1,69 @@
+{
+  "version": "1.0.0-beta.1",
+  "packages": {
+    "win-x64-chromium": {
+      "file": "GoExplorer-1.0.0-beta.1-win-x64-chromium.zip",
+      "size": 160833349,
+      "sha256": "3b1c9727a9e8011556977bced372d478fe550eb7b598b043679f8c2393b5566c",
+      "platform": "win-x64",
+      "kernel": "chromium",
+      "engineName": "Blink (Chromium)"
+    },
+    "win-x86-chromium": {
+      "file": "GoExplorer-1.0.0-beta.1-win-x86-chromium.zip",
+      "size": 95219396,
+      "sha256": "f4d0cce3c0390bc7fe381a424358fcb455a4da21aea40fce7ae9eef9124fcb33",
+      "platform": "win-x86",
+      "kernel": "chromium",
+      "engineName": "Blink (Chromium)"
+    },
+    "win-x64-firefox": {
+      "file": "GoExplorer-1.0.0-beta.1-win-x64-firefox.zip",
+      "size": 293233709,
+      "sha256": "1124a0041ca1f1f2c59310fba0f3dce3a6c123fead252dbcef6ff53c0c4c2018",
+      "platform": "win-x64",
+      "kernel": "firefox",
+      "engineName": "Gecko (Firefox)"
+    },
+    "win-x64-webview2": {
+      "file": "GoExplorer-1.0.0-beta.1-win-x64-webview2.zip",
+      "size": 304493,
+      "sha256": "87cc00e4f570ae5f0b7c7b1f7db7b0e8ab9fa890fce7fba278b765392e6471ea",
+      "platform": "win-x64",
+      "kernel": "webview2",
+      "engineName": "Edge WebView2"
+    },
+    "win-x86-firefox": {
+      "file": "GoExplorer-1.0.0-beta.1-win-x86-firefox.zip",
+      "size": 211659263,
+      "sha256": "338362ed1b891a165b7c1790fe6bd3830c5002ce7076a048456fb8364f43aa90",
+      "platform": "win-x86",
+      "kernel": "firefox",
+      "engineName": "Gecko (Firefox)"
+    },
+    "win-x86-webview2": {
+      "file": "GoExplorer-1.0.0-beta.1-win-x86-webview2.zip",
+      "size": 288786,
+      "sha256": "85f8a73e097143d46460f2c0d74e8befdad8726aac0c7441d78bba9d9fcb439c",
+      "platform": "win-x86",
+      "kernel": "webview2",
+      "engineName": "Edge WebView2"
+    },
+    "win7x64-chromium": {
+      "file": "GoExplorer-1.0.0-beta.1-win7x64-chromium.zip",
+      "size": 100795295,
+      "sha256": "bcf4fcd4c2ea95f9e7649a1041afcdc991047e81fa269570a8779dd4a62167b3",
+      "platform": "win7x64",
+      "kernel": "chromium",
+      "engineName": "Blink (Chromium)"
+    },
+    "win7x64-firefox": {
+      "file": "GoExplorer-1.0.0-beta.1-win7x64-firefox.zip",
+      "size": 185887984,
+      "sha256": "a2ce9571245a1cc10c0c2bf5d8f563ed1c6f3e3e52687ecc7327e9ecae18bbec",
+      "platform": "win7x64",
+      "kernel": "firefox",
+      "engineName": "Gecko (Firefox)"
+    }
+  }
+}

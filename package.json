@@ -1,0 +1,51 @@
+{
+  "name": "go-explorer",
+  "version": "1.0.0-beta.1",
+  "description": "Go Explorer - 简洁、快速、支持多引擎的浏览器",
+  "main": "src/main/index.js",
+  "scripts": {
+    "start": "node scripts/start.js",
+    "dev": "node scripts/start.js --dev",
+    "build:go": "go build -ldflags=\"-s -w\" -o bin/goexplorer-download.exe ./download-service",
+    "dist": "npm run build:go && npm run build:variants && npm run build:setup",
+    "test:download": "go test ./download-service/...",
+    "build:variants": "node scripts/build-variants.js",
+    "build:setup": "node scripts/build-setup.js",
+    "test:variants": "node scripts/test-variants.js"
+  },
+  "build": {
+    "appId": "com.goexplorer.app",
+    "productName": "Go Explorer",
+    "icon": "assets/app.ico",
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "bin/goexplorer-download.exe"
+    ],
+    "compression": "maximum",
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/app.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    },
+    "artifactName": "GoExplorer-Setup-${version}-${arch}.${ext}"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.0.12"
+  },
+  "author": "Go Explorer",
+  "license": "MIT"
+}

@@ -1,0 +1,54 @@
+{
+  "name": "go-explorer-setup",
+  "version": "1.0.0-beta.1",
+  "description": "Go Explorer 统一安装向导",
+  "main": "main.js",
+  "author": "Go Explorer",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "appId": "com.goexplorer.setup",
+    "productName": "Go Explorer Setup",
+    "asar": true,
+    "npmRebuild": false,
+    "directories": {
+      "output": "dist",
+      "buildResources": "../assets"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "sources.js",
+      "manifest.json",
+      "icon.ico",
+      "ui/**/*"
+    ],
+    "win": {
+      "icon": "../assets/app.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "GoExplorer-Setup-${version}.${ext}",
+      "unpackDirName": "GoExplorerSetup"
+    },
+    "extraResources": [
+      {
+        "from": "vendor/7za.exe",
+        "to": "7za.exe"
+      }
+    ]
+  }
+}

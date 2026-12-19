@@ -1,0 +1,65 @@
+/**
+ * 安全桥接层：仅暴露白名单 API，渲染进程无法直接访问 Node/Electron
+ */
+const { contextBridge, ipcRenderer } = require('electron');
+
+const send = (ch, payload) => ipcRenderer.send(ch, payload);
+const call = (ch, payload) => ipcRenderer.invoke(ch, payload);
+const listen = (ch, cb) => ipcRenderer.on(ch, (_e, value) => cb(value));
+
+contextBridge.exposeInMainWorld('goExplorer', {
+  // UI 遮罩（面板开合时通知主进程隐藏/恢复网页视图）
+  setOverlay: (on) => send('ui:overlay', on),
+
+  // 窗口控制
+  minimize: () => send('app:minimize'),
+  maximize: () => send('app:maximize'),
+  close: () => send('app:close'),
+
+  // 标签页
+  newTab: (url) => send('tab:new', url),
+  closeTab: (id) => send('tab:close', id),
+  switchTab: (id) => send('tab:switch', id),
+  listTabs: () => call('tabs:list'),
+  onTabs: (cb) => listen('tabs:state', cb),
+  onNav: (cb) => listen('nav:state', cb),
+
+  // 导航
+  go: (input) => send('nav:go', input),
+  back: () => send('nav:back'),
+  forward: () => send('nav:forward'),
+  reload: () => send('nav:reload'),
+  stop: () => send('nav:stop'),
+  home: () => send('nav:home'),
+  onFocusAddress: (cb) => listen('ui:focus-address', cb),
+
+  // 配置与搜索引擎
+  getConfig: () => call('config:get'),
+  setConfig: (patch) => call('config:set', patch),
+  getSearchEngines: () => call('search:engines'),
+  getDefaultEngine: () => call('search:default'),
+
+  // i18n
+  getLocaleDict: () => call('i18n:dict'),
+
+  // 渲染引擎
+  getRenderEngines: () => call('engines:list'),
+  openWithEngine: (id) => call('engine:open-external', id),
+
+  // 下载
+  readClipboard: () => call('clipboard:read'),
+  listDownloads: () => call('download:list'),
+  startDownload: (url) => call('download:start', url),
+  pauseDownload: (id) => call('download:pause', id),
+  resumeDownload: (id) => call('download:resume', id),
+  cancelDownload: (id) => call('download:cancel', id),
+  openDownload: (id) => call('download:open', id),
+  getDownloadConfig: () => call('download:config'),
+  onDownloadChanged: (cb) => listen('download:changed', cb),
+  onSaveAsk: (cb) => listen('download:ask', cb),
+  answerSave: (choice) => call('download:save-choice', choice),
+
+  // 系统
+  openExternal: (url) => send('shell:open-external', url),
+  chooseDir: () => call('dialog:choose-dir'),
+});

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Go Explorer 安装向导</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- 标题栏 -->
+  <header id="titlebar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M15.2 9.2a4.4 4.4 0 10.6 4.1h-3.4"/></svg>
+      </span>
+      <span class="brand-name">Go Explorer</span>
+      <span class="brand-sep">·</span>
+      <span class="brand-sub" data-i18n="title.sub">安装向导</span>
+      <span class="ver-pill" id="ver-pill">1.0.0 Beta</span>
+    </div>
+    <div class="win-actions">
+      <button id="lang-btn" class="text-btn no-drag" title="切换语言">EN</button>
+      <button id="min-btn" class="win-btn no-drag" data-i18n-title="title.min">
+        <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+      </button>
+      <button id="close-btn" class="win-btn close no-drag" data-i18n-title="title.close">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ========== 步骤 1：选择版本 / 卸载 ========== -->
+    <section id="step-choose" class="step active">
+      <div class="hero">
+        <h1 data-i18n="choose.title">选择你的 Go Explorer 版本</h1>
+        <p data-i18n="choose.subtitle">按你的系统与内核偏好选择，安装程序会自动下载对应的自包含版本。</p>
+      </div>
+
+      <div class="mode-tabs" id="mode-tabs">
+        <button class="mode-tab active" data-mode="install" data-i18n="mode.install">安装</button>
+        <button class="mode-tab" data-mode="uninstall" data-i18n="mode.uninstall">卸载</button>
+      </div>
+
+      <!-- 安装面板 -->
+      <div id="pane-install" class="pane active">
+        <div class="group">
+          <div class="group-title" data-i18n="choose.platform">运行平台</div>
+          <div class="cards" id="arch-cards"></div>
+        </div>
+
+        <div class="group">
+          <div class="group-title" data-i18n="choose.kernel">渲染内核</div>
+          <div class="cards" id="kernel-cards"></div>
+        </div>
+
+        <div class="form-rows">
+          <div class="row">
+            <label class="row-label" data-i18n="choose.dir">安装位置</label>
+            <div class="dir-wrap">
+              <input id="dir-input" type="text" readonly spellcheck="false">
+              <button id="browse-btn" class="btn ghost" data-i18n="choose.browse">浏览…</button>
+            </div>
+          </div>
+          <div class="row">
+            <label class="row-label" data-i18n="choose.source">下载源</label>
+            <input id="source-input" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="choose.sourcePlaceholder">
+          </div>
+        </div>
+      </div>
+
+      <!-- 卸载面板 -->
+      <div id="pane-uninstall" class="pane">
+        <div class="group-title" data-i18n="uninstall.listTitle">已安装的版本</div>
+        <div class="installed-list" id="installed-list"></div>
+        <div class="uninstall-actions">
+          <button id="browse-uninstall-btn" class="btn ghost" data-i18n="uninstall.browse">选择安装目录…</button>
+          <button id="refresh-btn" class="btn ghost" data-i18n="uninstall.refresh">刷新</button>
+        </div>
+      </div>
+
+      <div id="err-box" class="err-box hidden"></div>
+      <div id="ok-box" class="ok-box hidden"></div>
+
+      <footer class="foot">
+        <label class="check" id="shortcut-wrap">
+          <input type="checkbox" id="shortcut-check" checked>
+          <span class="box"></span>
+          <span data-i18n="choose.shortcut">创建桌面快捷方式</span>
+        </label>
+        <button id="install-btn" class="btn primary big" data-i18n="choose.install">下载并安装</button>
+        <button id="uninstall-btn" class="btn danger big hidden" data-i18n="uninstall.action">卸载所选</button>
+      </footer>
+    </section>
+
+    <!-- ========== 步骤 2：下载与安装 ========== -->
+    <section id="step-progress" class="step">
+      <div class="progress-wrap">
+        <div class="p-icon" id="p-icon">
+          <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>
+        </div>
+        <h2 id="p-title">正在下载…</h2>
+        <p id="p-file" class="p-file"></p>
+        <div class="bar"><div class="bar-fill" id="bar-fill"></div></div>
+        <div class="p-meta">
+          <span id="p-percent">0%</span>
+          <span id="p-detail"></span>
+        </div>
+        <p id="p-status" class="p-status"></p>
+        <button id="cancel-btn" class="btn ghost" data-i18n="progress.cancel">取消</button>
+      </div>
+    </section>
+
+    <!-- ========== 步骤 3：完成 ========== -->
+    <section id="step-done" class="step">
+      <div class="done-wrap">
+        <div class="done-icon">
+          <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+        </div>
+        <h2 data-i18n="done.title">安装完成</h2>
+        <p class="done-sub" data-i18n="done.subtitle">Go Explorer 已准备就绪</p>
+        <div class="done-path" id="done-path"></div>
+        <label class="check done-check">
+          <input type="checkbox" id="launch-check" checked>
+          <span class="box"></span>
+          <span data-i18n="done.launch">立即启动 Go Explorer</span>
+        </label>
+        <button id="finish-btn" class="btn primary big" data-i18n="done.finish">完成</button>
+        <p class="done-hint" data-i18n="done.hint">之后可在本向导的「卸载」页、安装目录里的 Uninstall 脚本或 Windows“已安装的应用”中卸载。</p>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

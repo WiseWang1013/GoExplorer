@@ -1,0 +1,16 @@
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\obj\x64\Release\net48\GoExplorer.WebView2.csproj.AssemblyReference.cache
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\obj\x64\Release\net48\GoExplorer.WebView2.GeneratedMSBuildEditorConfig.editorconfig
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\obj\x64\Release\net48\GoExplorer.WebView2.AssemblyInfoInputs.cache
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\obj\x64\Release\net48\GoExplorer.WebView2.AssemblyInfo.cs
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\obj\x64\Release\net48\GoExplorer.WebView2.csproj.CoreCompileInputs.cache
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\bin\x64\Release\net48\runtimes\win-x64\native\WebView2Loader.dll
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\bin\x64\Release\net48\Go Explorer.exe.config
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\bin\x64\Release\net48\Go Explorer.exe
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\bin\x64\Release\net48\Go Explorer.pdb
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\bin\x64\Release\net48\Microsoft.Web.WebView2.Core.dll
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\bin\x64\Release\net48\Microsoft.Web.WebView2.WinForms.dll
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\bin\x64\Release\net48\Microsoft.Web.WebView2.Wpf.dll
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\bin\x64\Release\net48\WebView2Loader.dll
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\obj\x64\Release\net48\GoExplor.914D0D5C.Up2Date
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\obj\x64\Release\net48\Go Explorer.exe
+D:\app\GoExplorer\src\webview2\GoExplorer.WebView2\obj\x64\Release\net48\Go Explorer.pdb
