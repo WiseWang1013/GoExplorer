@@ -42,22 +42,20 @@ function runSetup(extraEnv, timeoutMs = 300000) {
   });
 }
 
-function procsUnder(d) {
-  const q = d.replace(/'/g, "''");
-  const r = spawnSync('powershell', ['-NoProfile', '-Command',
-    `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '${q}*' } | ForEach-Object { "$($_.ProcessId)|$($_.Name)|$($_.ExecutablePath)" }`],
-    { windowsHide: true, timeout: 15000, encoding: 'utf8' });
+// 进程检测用 tasklist / taskkill（不依赖 PowerShell：部分沙箱环境下 powershell 子进程会挂起）
+function procsUnder() {
+  const r = spawnSync('tasklist', ['/FO', 'CSV', '/NH', '/FI', 'IMAGENAME eq Go Explorer.exe'], { windowsHide: true, timeout: 20000, encoding: 'utf8' });
   const out = (r.stdout || '').trim();
-  return out ? out.split(/\r?\n/).filter(Boolean).map((l) => { const [pid, name, exe] = l.split('|'); return { pid: Number(pid), name, exe }; }) : [];
+  const list = [];
+  for (const line of out.split(/\r?\n/)) {
+    const m = /^"([^"]+)","(\d+)"/.exec(line.trim());
+    if (m) list.push({ pid: Number(m[2]), name: m[1], exe: '' });
+  }
+  return list;
 }
 
-function killDir(d) {
-  const q = d.replace(/'/g, "''");
-  try {
-    spawnSync('powershell', ['-NoProfile', '-Command',
-      `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '${q}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`],
-      { windowsHide: true, timeout: 12000 });
-  } catch (_) {}
+function killDir() {
+  try { spawnSync('taskkill', ['/F', '/IM', 'Go Explorer.exe'], { windowsHide: true, timeout: 15000 }); } catch (_) {}
 }
 
 function readVersion(d) {
@@ -71,7 +69,7 @@ function readVersion(d) {
 
   // 清理旧测试残留
   killDir(dir);
-  await sleep(600);
+  await sleep(1500);
   try { fs.rmSync(TEST_ROOT, { recursive: true, force: true }); } catch (_) {}
   fs.mkdirSync(TEST_ROOT, { recursive: true });
 
@@ -100,8 +98,22 @@ function readVersion(d) {
   const child = spawn(path.join(dir, 'Go Explorer.exe'), [], { cwd: dir, env: cleanEnv(), stdio: 'ignore' });
   const t0 = Date.now();
   let updatedAt = 0;
+  const ulog = path.join(dir, 'data', 'update.log');
+  let logSeen = 0;
+  const dumpLog = (label) => {
+    try {
+      if (!fs.existsSync(ulog)) return;
+      const txt = fs.readFileSync(ulog, 'utf8');
+      if (txt.length > logSeen) {
+        const add = txt.slice(logSeen).trim();
+        logSeen = txt.length;
+        if (add) console.log(`  [update.log${label ? ' ' + label : ''}]\n` + add.split(/\r?\n/).map((l) => '    ' + l).join('\n'));
+      }
+    } catch (_) {}
+  };
   while (Date.now() - t0 < 240000) {
     await sleep(2500);
+    dumpLog('');
     const v = readVersion(dir);
     const procs = procsUnder(dir);
     if (v === latest && fs.existsSync(marker) && procs.length > 0) { updatedAt = Date.now(); break; }
@@ -116,6 +128,14 @@ function readVersion(d) {
   const procs = procsUnder(dir);
   const updateRoot = path.join(TEST_ROOT, `.goexplorer-update-${latest}`);
   const tempCleaned = !fs.existsSync(updateRoot);
+
+  dumpLog('最终');
+  try {
+    if (fs.existsSync(ulog)) {
+      fs.copyFileSync(ulog, path.join(ROOT, 'build-cache', `update-test-${id}.log`));
+      console.log(`  （update.log 已另存 build-cache/update-test-${id}.log）`);
+    } else console.log('  （未生成 update.log）');
+  } catch (_) {}
 
   console.log(`[4] 结果（${secs}s）：版本 v${vAfter}，data 标记保留=${markerKept}，更新临时目录已清理=${tempCleaned}，运行中进程=${procs.length}`);
 

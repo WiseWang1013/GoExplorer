@@ -220,16 +220,18 @@
     const wrap = $('arch-cards');
     wrap.innerHTML = '';
     for (const a of ARCHS) {
+      const archAvail = KERNELS.some((k) => pkgFor(a.key, k.key));
       const el = document.createElement('div');
-      el.className = 'card' + (state.arch === a.key ? ' selected' : '');
+      el.className = 'card' + (state.arch === a.key ? ' selected' : '') + (archAvail ? '' : ' disabled');
       el.dataset.arch = a.key;
       el.innerHTML = `
         <span class="card-icon">${a.icon}</span>
         <span class="card-body">
-          <span class="card-title">${a.title[state.lang]}</span>
+          <span class="card-title">${a.title[state.lang]}${archAvail ? '' : `<span class="tag">${state.lang === 'zh-CN' ? '暂未提供' : 'Unavailable'}</span>`}</span>
           <span class="card-sub">${a.sub[state.lang]}</span>
         </span>
         <span class="card-check"></span>`;
+      if (!archAvail) { wrap.appendChild(el); continue; }
       el.addEventListener('click', () => {
         if (state.arch === a.key) return;
         state.arch = a.key;

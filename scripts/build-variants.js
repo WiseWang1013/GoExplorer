@@ -30,12 +30,9 @@ const KERNEL_NAME = {
   webview2: 'Edge WebView2',
 };
 
+// 当前只发布与构建 Chromium 内核的 x64 版本（x86 / Win7 / WebView2 等变体已下线，不再构建与上传）
 const VARIANTS = [
   { id: 'win-x64-chromium', platform: 'win-x64', kernel: 'chromium', electron: '45.8.2', arch: 'x64' },
-  { id: 'win-x64-webview2', platform: 'win-x64', kernel: 'webview2', native: 'webview2' },
-  { id: 'win-x86-chromium', platform: 'win-x86', kernel: 'chromium', electron: '22.3.27', arch: 'ia32', go: 'bin/goexplorer-download-x86.exe' },
-  { id: 'win-x86-webview2', platform: 'win-x86', kernel: 'webview2', native: 'webview2' },
-  { id: 'win7x64-chromium', platform: 'win7x64', kernel: 'chromium', electron: '22.3.27', arch: 'x64' },
 ];
 
 function loadEnv() {

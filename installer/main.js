@@ -200,8 +200,12 @@ async function runInstall({ variant, dir, desktopShortcut, startMenuShortcut, so
   const bases = [];
   const custom = (source || '').trim().replace(/\/+$/, '');
   if (custom) bases.push(custom);
-  if (process.env.GOEXPLORER_PKG_BASE) bases.push(process.env.GOEXPLORER_PKG_BASE.replace(/\/+$/, ''));
+  if (process.env.GOEXPLORER_PKG_BASE) {
+    const envBase = process.env.GOEXPLORER_PKG_BASE.replace(/\/+$/, '');
+    if (!bases.includes(envBase)) bases.push(envBase);
+  }
   for (const s of SOURCES) if (!bases.includes(s)) bases.push(s);
+  if (process.env.GOEXPLORER_SETUP_TEST) console.log('[setup-test] 下载源: ' + bases.join(' , '));
 
   let ready = false;
   // 本地已有且校验通过则跳过下载
@@ -239,6 +243,7 @@ async function runInstall({ variant, dir, desktopShortcut, startMenuShortcut, so
       } catch (err) {
         try { fs.unlinkSync(partPath); } catch (_) {}
         lastErr = err;
+        if (process.env.GOEXPLORER_SETUP_TEST) console.log(`[setup-test] 源 ${base} 失败: ${err.message}`);
         if (err.message === 'CANCELED' || err.message === '文件校验失败（SHA-256 不匹配）') break;
         // 尝试下一个下载源
       }

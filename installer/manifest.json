@@ -3,41 +3,9 @@
   "packages": {
     "win-x64-chromium": {
       "file": "GoExplorer-1.0.0-beta.1-win-x64-chromium.zip",
-      "size": 161389462,
-      "sha256": "4bc61ee66253ed7aa610489582fe4063503c414443b5c461468d2b616f6bfbaf",
+      "size": 161390482,
+      "sha256": "d90ee15b830fff14d35804b0f01465415f5d31aae6f0b7a926691eaf1ca2c393",
       "platform": "win-x64",
-      "kernel": "chromium",
-      "engineName": "Blink (Chromium)"
-    },
-    "win-x86-chromium": {
-      "file": "GoExplorer-1.0.0-beta.1-win-x86-chromium.zip",
-      "size": 95655334,
-      "sha256": "220cb610f17ed0ee446ccd3166ff51aa1b4f3e2d90aae133202404c2f4e6e854",
-      "platform": "win-x86",
-      "kernel": "chromium",
-      "engineName": "Blink (Chromium)"
-    },
-    "win-x64-webview2": {
-      "file": "GoExplorer-1.0.0-beta.1-win-x64-webview2.zip",
-      "size": 304493,
-      "sha256": "87cc00e4f570ae5f0b7c7b1f7db7b0e8ab9fa890fce7fba278b765392e6471ea",
-      "platform": "win-x64",
-      "kernel": "webview2",
-      "engineName": "Edge WebView2"
-    },
-    "win-x86-webview2": {
-      "file": "GoExplorer-1.0.0-beta.1-win-x86-webview2.zip",
-      "size": 288786,
-      "sha256": "85f8a73e097143d46460f2c0d74e8befdad8726aac0c7441d78bba9d9fcb439c",
-      "platform": "win-x86",
-      "kernel": "webview2",
-      "engineName": "Edge WebView2"
-    },
-    "win7x64-chromium": {
-      "file": "GoExplorer-1.0.0-beta.1-win7x64-chromium.zip",
-      "size": 101351408,
-      "sha256": "7c4657eec9bcacf715f0cd113ede9e646a3e6c5c0d4420a470531fedaf71a3fe",
-      "platform": "win7x64",
       "kernel": "chromium",
       "engineName": "Blink (Chromium)"
     }

@@ -40,28 +40,25 @@ const RELEASE_BODY = `# Go Explorer 1.0.0 Beta (v1.0.0-beta.1)
 
 | 文件 | 平台 | 内核 | 说明 |
 |---|---|---|---|
-| \`GoExplorer-Setup-1.0.0-beta.1.exe\` | 统一安装向导 | — | 选平台 + 选内核 → 在线下载对应包 → 安装 / 卸载 |
-| \`GoExplorer-1.0.0-beta.1-win-x64-chromium.zip\` | x64（Win10/11） | Blink (Chromium) | Electron 45 内嵌内核（推荐） |
-| \`GoExplorer-1.0.0-beta.1-win-x64-webview2.zip\` | x64（Win10/11） | Edge WebView2 | 约 1 MB 原生外壳 + 系统运行时 |
-| \`GoExplorer-1.0.0-beta.1-win-x86-chromium.zip\` | x86 32 位（Win7~Win11） | Blink (Chromium) | Electron 22 内嵌内核 |
-| \`GoExplorer-1.0.0-beta.1-win-x86-webview2.zip\` | x86 32 位（Win10/11） | Edge WebView2 | 轻量外壳 |
-| \`GoExplorer-1.0.0-beta.1-win7x64-chromium.zip\` | Win7/8 64 位 | Blink (Chromium) | Electron 22 旧系统兼容 |
+| \`GoExplorer-Setup-1.0.0-beta.1.exe\` | 统一安装向导 | — | 在线下载对应包 → 安装 / 卸载 |
+| \`GoExplorer-1.0.0-beta.1-win-x64-chromium.zip\` | x64（Win10/11） | Blink (Chromium) | Electron 45 内嵌内核（当前唯一发布版本） |
 | \`manifest.json\` | — | — | 版本清单（文件名 / 大小 / SHA-256） |
+
+> 当前仅发布 Chromium x64 版本；x86 / Win7 / WebView2 / Firefox 等变体已下线不再分发。
 
 > Gitee 附件单文件限制 100MB：超过 100MB 的包在 Gitee 上以 \`*.zip.part01\`、\`*.zip.part02\`… 分卷形式提供（每个 92MB），安装向导与浏览器自动更新会自动从 Gitee 下载分卷并拼接、校验 SHA-256 后解压；也可以直接从 GitHub 下载全量文件。
 
 ## 使用方式
 
 1. 下载 \`GoExplorer-Setup-1.0.0-beta.1.exe\`（约 93MB），双击运行；
-2. 选择运行平台（x64 / x86 / Win7-x64 兼容）与渲染内核（Chromium / WebView2）；
+2. 保持默认的 x64 · Chromium 选项（其它平台/内核已下线，界面会置灰标注）；
 3. 点击「下载并安装」，安装程序优先从 Gitee、其次从 GitHub 自动下载对应包（Gitee 大包自动分卷下载拼接），校验 SHA-256 后解压；
 4. 卸载：安装向导顶部切到「卸载」选择已安装版本，或使用安装目录里的 \`Uninstall Go Explorer.cmd\`，或从 Windows“已安装的应用”卸载。
 
 ## 说明
 
-- 全部包均小于 1GB（最大 155MB），Firefox 内核版本已下线。
-- x86 32 位与 Win7/8 兼容包使用 Electron 22.3.27（最后支持 Win7/8 且仍提供 32 位构建的版本）。
-- WebView2 版依赖系统 WebView2 运行时（Win11 内置，Win10 可安装），Win7/8 不提供该内核。
+- 全部包均小于 1GB，Firefox / WebView2 / x86 / Win7 等变体已下线。
+- x64 Chromium 包使用 Electron 45.8.2 内嵌 Blink 内核。
 - 打包版数据保存在各自安装目录的 \`data/\` 下（便携式，不写系统盘用户目录）。
 - 浏览器内置自动更新（设置 → 关于 → 软件更新）：启动自动检查 Gitee / GitHub 最新 Release，自动匹配当前内核与架构的安装包，下载校验后静默替换并重启，保留 data 用户数据。
 `;
@@ -86,7 +83,7 @@ function curlJson(args) {
   return { ...r, data };
 }
 
-function fileList() {
+function fileList(includeAll = false) {
   const manifest = JSON.parse(fs.readFileSync(path.join(DIST, 'manifest.json'), 'utf8'));
   const names = Object.values(manifest.packages).map((p) => p.file);
   const setup = fs.readdirSync(DIST).find((f) => /^GoExplorer-Setup-.*\.exe$/.test(f));
@@ -95,7 +92,7 @@ function fileList() {
   let list = names.map((name) => ({ name, file: path.join(DIST, name) }));
   // 可选：只处理指定文件（逗号分隔），用于只重传安装向导等增量同步
   const onlyFiles = (process.env.UPLOAD_ONLY || '').split(',').map((x) => x.trim()).filter(Boolean);
-  if (onlyFiles.length) list = list.filter((x) => onlyFiles.includes(x.name));
+  if (!includeAll && onlyFiles.length) list = list.filter((x) => onlyFiles.includes(x.name));
   return list;
 }
 
@@ -179,19 +176,9 @@ function giteePlan(entry) {
 
 /** 把分卷从原文件切出来（放在项目 build-cache/gitee-parts，不写系统盘） */
 function materializePart(part) {
+  // 每次都从当前包重新切分，避免旧的同名分卷（上一次构建残留）被误用导致线上分卷内容不一致
   fs.mkdirSync(PARTS_DIR, { recursive: true });
   const dest = path.join(PARTS_DIR, part.name);
-  try {
-    if (fs.existsSync(dest) && fs.statSync(dest).size === part.size) {
-      // 校验首尾字节防陈旧
-      const fd = fs.openSync(part.src, 'r'); const buf = Buffer.alloc(16);
-      const fd2 = fs.openSync(dest, 'r'); const buf2 = Buffer.alloc(16);
-      fs.readSync(fd, buf, 0, 16, part.offset); fs.readSync(fd2, buf2, 0, 16, 0);
-      fs.readSync(fd, buf, 0, 16, part.offset + part.size - 16); fs.readSync(fd2, buf2, 0, 16, part.size - 16);
-      fs.closeSync(fd); fs.closeSync(fd2);
-      if (buf.equals(buf2)) return dest;
-    }
-  } catch (_) { /* 重新切 */ }
   const inFd = fs.openSync(part.src, 'r');
   const outFd = fs.openSync(dest, 'w');
   const buf = Buffer.alloc(8 * 1024 * 1024);
@@ -272,14 +259,18 @@ async function uploadGiteeRepo(repo, label, entries) {
   console.log(`[Gitee/${label}] 现有附件 ${attach.length} 个，占用 ${usedMb.toFixed(1)}MB`);
 
   const plans = entries.map((entry) => ({ entry, items: giteePlan(entry) }));
-  const desired = new Set(plans.flatMap((p) => p.items.map((it) => it.name)));
-  const entryNames = entries.map((e) => e.name);
+  // 期望附件按完整清单计算（UPLOAD_ONLY 增量上传时不能把本次没选中的附件当成过期清理掉）
+  const fullEntries = fileList(true);
+  const desired = new Set(fullEntries.flatMap((e) => giteePlan(e).map((it) => it.name)));
+  const entryNames = fullEntries.map((e) => e.name);
+  const selNames = entries.map((e) => e.name);
+  const belongsTo = (n, names) => names.some((en) => n === en || n.startsWith(en + '.part'));
 
-  // 清理：--clean-gitee 清空全部旧附件（配额已满时重新布局）；否则只清过期的相关附件
+  // 清理：--clean-gitee 清空全部旧附件（配额已满时重新布局）；
+  // 否则：① 完整清单里已不存在的过期附件删除；② --force-gitee 只重传本次选中的文件（UPLOAD_ONLY 增量上传不会误删其它附件）
   for (const a of attach) {
     const n = a.name || '';
-    const related = n.endsWith('.part') || /\.part\d+$/.test(n) || entryNames.some((en) => n === en || n.startsWith(en + '.part'));
-    const shouldDelete = cleanGitee ? true : (related && (!desired.has(n) || forceGitee));
+    const shouldDelete = cleanGitee ? true : ((belongsTo(n, entryNames) && !desired.has(n)) || (belongsTo(n, selNames) && forceGitee));
     if (!shouldDelete) continue;
     const del = curl(['-X', 'DELETE', `${uploadUrl}${rel.id}/attach_files/${a.id}?access_token=${encodeURIComponent(token)}`]);
     const ok = !/"message"/.test(del.out);

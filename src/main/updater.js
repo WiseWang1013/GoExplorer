@@ -3,8 +3,8 @@
  *
  * 更新源：Gitee 与 GitHub 最新 Release 中的 manifest.json（与安装向导使用同一份清单）
  * 网络请求走 Node https 直连（不经过系统代理），Gitee 优先且大包自动按分卷下载拼接。
- * 更新包解压到安装目录旁的 .goexplorer-update-<版本>/stage，退出后由 PowerShell 助手
- * 用 robocopy 覆盖程序文件（保留 data 用户数据）并重新启动。
+ * 更新包解压到安装目录旁的 .goexplorer-update-<版本>/stage，退出后由独立助手进程（应用自身以
+ * Node 模式运行，不依赖 PowerShell）用 robocopy 覆盖程序文件（保留 data 用户数据）并重新启动。
  */
 const { app } = require('electron');
 const fs = require('fs');
@@ -29,8 +29,23 @@ let state = { status: 'idle', current: VARIANT.version || '', latest: '', source
 
 function init(opts) { getWin = (opts && opts.getWin) || getWin; }
 function getState() { return { ...state }; }
+
+/** 诊断日志：写到 <userData>/update.log（即安装目录 data/update.log），便于排查更新问题 */
+function log(line) {
+  try {
+    const dir = app.getPath('userData');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'update.log'), `[${new Date().toISOString()}] ${line}\n`, 'utf8');
+  } catch (_) { /* ignore */ }
+}
+
 function sendState(patch) {
+  const prevStatus = state.status;
+  const prevMsg = state.message;
   Object.assign(state, patch);
+  if (state.status !== prevStatus || state.message !== prevMsg) {
+    log(`state=${state.status} latest=${state.latest || '-'} source=${state.source || '-'} msg=${state.message || ''}`);
+  }
   try {
     const w = getWin();
     if (w && !w.isDestroyed()) w.webContents.send('update:state', { ...state });
@@ -150,9 +165,9 @@ async function fetchLatestManifest() {
       try {
         const m = await fetchJson(`${base}/manifest.json`);
         if (m && m.version) manifests.push({ source: 'gitee', tag: rel.tag_name, base, manifest: m });
-      } catch (_) { /* 该源无 manifest，跳过 */ }
-    }
-  } catch (_) { /* Gitee 不可用则走 GitHub */ }
+      } catch (e) { log(`gitee manifest 获取失败: ${e.message || e}`); }
+    } else log('gitee releases/latest 无 tag_name');
+  } catch (e) { log(`gitee releases/latest 失败: ${e.message || e}`); }
   // GitHub 最新 Release（包含预发布版）
   try {
     const arr = await fetchJson(`https://api.github.com/repos/${GH_REPO}/releases?per_page=3`);
@@ -162,9 +177,9 @@ async function fetchLatestManifest() {
       try {
         const m = await fetchJson(`${base}/manifest.json`);
         if (m && m.version) manifests.push({ source: 'github', tag: rel.tag_name, base, manifest: m });
-      } catch (_) { /* ignore */ }
-    }
-  } catch (_) { /* ignore */ }
+      } catch (e) { log(`github manifest 获取失败: ${e.message || e}`); }
+    } else log('github releases 无可用 tag_name');
+  } catch (e) { log(`github releases 失败: ${e.message || e}`); }
   if (!manifests.length) return null;
   // 多个源都有时取版本更新的；版本相同优先 Gitee（下载快）
   manifests.sort((a, b) => {
@@ -222,26 +237,77 @@ function extractZip(zipPath, destDir) {
   });
 }
 
-/** 退出后由独立 PowerShell 助手完成文件替换（保留 data 目录）并重新启动 */
+/**
+ * 退出后由独立助手进程完成文件替换（保留 data 目录）并重新启动。
+ * 助手用应用自身以 Node 模式运行（ELECTRON_RUN_AS_NODE=1），不依赖 PowerShell，
+ * 在受限 / 精简系统上同样可用。
+ */
+const APPLY_HELPER_SRC = [
+  "const fs = require('fs');",
+  "const path = require('path');",
+  "const { spawnSync, spawn } = require('child_process');",
+  "const args = process.argv.slice(2);",
+  "const pid = Number(args[0]) || 0;",
+  "const stageDir = args[1];",
+  "const installDir = args[2];",
+  "const cleanupDir = args[3];",
+  "const logFile = path.join(installDir, 'data', 'update-apply.log');",
+  "function log(s) { try { fs.mkdirSync(path.dirname(logFile), { recursive: true }); fs.appendFileSync(logFile, '[' + new Date().toISOString() + '] ' + s + '\\n'); } catch (_) {} }",
+  "function sleep(ms) { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch (_) { const t = Date.now(); while (Date.now() - t < ms) {} } }",
+  "function alive(p) {",
+  "  if (!p) return false;",
+  "  try {",
+  "    const r = spawnSync('tasklist', ['/FI', 'PID eq ' + p, '/NH'], { encoding: 'utf8', windowsHide: true });",
+  "    if (r && typeof r.stdout === 'string') return r.stdout.indexOf(String(p)) !== -1;",
+  "  } catch (_) {}",
+  "  try { process.kill(p, 0); return true; } catch (_) { return false; }",
+  "}",
+  "log('更新助手启动 pid=' + pid + ' stage=' + stageDir);",
+  "const t0 = Date.now();",
+  "while (pid && alive(pid) && Date.now() - t0 < 30000) sleep(400);",
+  "sleep(1500);",
+  "const robocopy = path.join(process.env.SystemRoot || 'C:\\\\Windows', 'System32', 'robocopy.exe');",
+  "let rc = -1;",
+  "for (let i = 0; i < 8; i++) {",
+  "  try {",
+  "    const r = spawnSync(robocopy, [stageDir, installDir, '/MIR', '/XD', 'data', '/R:2', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP'], { encoding: 'utf8', windowsHide: true });",
+  "    rc = r.status;",
+  "    log('robocopy try=' + (i + 1) + ' rc=' + rc + ' ' + String((r.stdout || '') + (r.stderr || '')).replace(/\\s+/g, ' ').slice(0, 200));",
+  "  } catch (e) { log('robocopy 异常: ' + (e && e.message || e)); }",
+  "  if (rc >= 0 && rc <= 7) break;",
+  "  rc = -1;",
+  "  sleep(1500);",
+  "}",
+  "const exe = path.join(installDir, 'Go Explorer.exe');",
+  "if (fs.existsSync(exe)) {",
+  "  const env2 = Object.assign({}, process.env);",
+  "  delete env2.ELECTRON_RUN_AS_NODE; delete env2.NODE_OPTIONS; delete env2.GOEXPLORER_UPDATE_HELPER;",
+  "  try {",
+  "    const c = spawn(exe, [], { detached: true, stdio: 'ignore', cwd: installDir, env: env2, windowsHide: false });",
+  "    c.unref();",
+  "    log('已重新启动新版本');",
+  "  } catch (e) { log('启动失败: ' + (e && e.message || e)); }",
+  "} else log('未找到可执行文件: ' + exe);",
+  "sleep(2500);",
+  "for (let i = 0; i < 8; i++) {",
+  "  try { fs.rmSync(cleanupDir, { recursive: true, force: true }); } catch (_) {}",
+  "  if (!fs.existsSync(cleanupDir)) break;",
+  "  sleep(800);",
+  "}",
+  "log('清理临时目录 exists=' + fs.existsSync(cleanupDir));",
+].join('\n');
+
 function launchApplyHelper(stageDir, installDir, pid, cleanupDir) {
-  const q = (s) => String(s || '').replace(/'/g, "''");
-  const ps = [
-    `$p=${Number(pid) || 0}`,
-    `try{ Wait-Process -Id $p -Timeout 25 -ErrorAction SilentlyContinue }catch{}`,
-    `Start-Sleep -Milliseconds 1500`,
-    `$src='${q(stageDir)}'`,
-    `$dst='${q(installDir)}'`,
-    `robocopy $src $dst /MIR /XD data /R:6 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null`,
-    `$exe=Join-Path $dst 'Go Explorer.exe'`,
-    `if(Test-Path -LiteralPath $exe){ Start-Process -FilePath $exe -WorkingDirectory $dst }`,
-    `Start-Sleep -Milliseconds 2000`,
-    `Remove-Item -LiteralPath '${q(cleanupDir)}' -Recurse -Force -ErrorAction SilentlyContinue`,
-  ].join('; ');
-  const b64 = Buffer.from(ps, 'utf16le').toString('base64');
-  const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-EncodedCommand', b64], {
+  const scriptPath = path.join(cleanupDir, 'apply-helper.js');
+  fs.writeFileSync(scriptPath, APPLY_HELPER_SRC, 'utf8');
+  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', GOEXPLORER_UPDATE_HELPER: '1' };
+  delete env.NODE_OPTIONS;
+  const child = spawn(process.execPath, [scriptPath, String(Number(pid) || 0), stageDir, installDir, cleanupDir], {
     detached: true,
     stdio: 'ignore',
     windowsHide: true,
+    cwd: cleanupDir,
+    env,
   });
   child.unref();
 }
@@ -302,6 +368,7 @@ async function check(opts = {}) {
         break;
       } catch (e) {
         lastErr = e;
+        log(`从 ${isGiteeBase(b) ? 'gitee' : 'github'} 下载失败: ${e.message || e}`);
         try { fs.unlinkSync(zipPath); } catch (_) {}
       }
     }
@@ -316,9 +383,11 @@ async function check(opts = {}) {
     sendState({ status: 'applying', progress: 100, message: `新版本 v${manifest.version} 已就绪，正在重启完成更新…` });
     await new Promise((r) => setTimeout(r, 1500));
     launchApplyHelper(stageDir, installDir, process.pid, updateRoot);
+    log(`已启动更新助手: stage=${stageDir} install=${installDir} oldPid=${process.pid}`);
     setTimeout(() => { try { app.quit(); } catch (_) {} }, 350);
     return { ...state };
   } catch (err) {
+    log('check 异常: ' + ((err && err.stack) || err));
     sendState({ status: 'error', message: '检查更新失败：' + ((err && err.message) || String(err)) });
     return { ...state };
   } finally {
