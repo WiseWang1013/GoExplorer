@@ -20,6 +20,9 @@
       'choose.browse': '浏览…',
       'choose.source': '下载源',
       'choose.sourcePlaceholder': '自动选择（Gitee / GitHub 优先），也可粘贴自定义镜像地址',
+      'source.auto': '自动选择（Gitee 优先，失败自动切换 GitHub）',
+      'source.gitee': 'Gitee（国内较快）',
+      'source.github': 'GitHub',
       'choose.shortcut': '创建桌面快捷方式',
       'choose.startmenu': '添加到开始菜单',
       'choose.install': '下载并安装',
@@ -69,6 +72,9 @@
       'choose.browse': 'Browse…',
       'choose.source': 'Download source',
       'choose.sourcePlaceholder': 'Automatic (Gitee / GitHub first) or a custom mirror URL',
+      'source.auto': 'Automatic (Gitee first, fallback to GitHub)',
+      'source.gitee': 'Gitee',
+      'source.github': 'GitHub',
       'choose.shortcut': 'Create desktop shortcut',
       'choose.startmenu': 'Add Start Menu shortcut',
       'choose.install': 'Download & install',
@@ -187,6 +193,28 @@
       el.placeholder = t(el.getAttribute('data-i18n-placeholder'));
     });
     $('lang-btn').textContent = state.lang === 'zh-CN' ? 'EN' : '中文';
+    renderSources();
+  }
+
+  /** 下载源下拉框：自动 / Gitee / GitHub（由主进程提供的 SOURCES 生成，用户自己选） */
+  function renderSources() {
+    const sel = $('source-select');
+    if (!sel) return;
+    const srcs = (state.info && Array.isArray(state.info.sources) && state.info.sources) || [];
+    const gitee = srcs.find((u) => /gitee\.com/i.test(u)) || '';
+    const github = srcs.find((u) => /github\.com/i.test(u)) || '';
+    const prev = sel.value;
+    const opts = [['', t('source.auto')]];
+    if (gitee) opts.push([gitee, t('source.gitee')]);
+    if (github) opts.push([github, t('source.github')]);
+    sel.innerHTML = '';
+    for (const [val, label] of opts) {
+      const o = document.createElement('option');
+      o.value = val;
+      o.textContent = label;
+      sel.appendChild(o);
+    }
+    if (prev && Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
   }
 
   function defaultFolder() {
@@ -265,8 +293,8 @@
       let sub = k.sub[state.lang];
       if (!available) {
         sub = state.lang === 'zh-CN'
-          ? '该平台不支持（Win7 / 8 没有系统 WebView2 运行时）'
-          : 'Not available on this platform (no system WebView2 on Win7/8)';
+          ? '当前版本未提供该内核（仅提供 Chromium x64）'
+          : 'Not offered in this release (Chromium x64 only)';
       }
       const sizeLine = available ? `<span class="card-meta"><span class="card-size">${t('size.about').replace('{size}', fmtSizeCompact(pkg.size))}</span></span>` : '';
       el.innerHTML = `
@@ -378,7 +406,7 @@
       dir: state.installDir,
       desktopShortcut: $('shortcut-check').checked,
       startMenuShortcut: $('startmenu-check').checked,
-      source: $('source-input').value.trim(),
+      source: $('source-select') ? $('source-select').value : '',
     });
     state.installing = false;
     $('install-btn').disabled = false;
@@ -558,7 +586,12 @@
     renderKernelCards();
     updateDefaultDir();
     updateSummary();
-    if (q.get('source')) $('source-input').value = q.get('source');
+    if (q.get('source') && $('source-select')) {
+      const want = q.get('source').toLowerCase();
+      const sel = $('source-select');
+      const hit = Array.from(sel.options).find((o) => o.value && (o.value.toLowerCase().includes(want) || (want === 'gitee' && /gitee/i.test(o.value)) || (want === 'github' && /github/i.test(o.value))));
+      if (hit) sel.value = hit.value;
+    }
     if (q.get('mode') === 'uninstall') setMode('uninstall');
   }
 

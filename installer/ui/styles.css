@@ -208,6 +208,15 @@ input[type="text"] {
 }
 input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(26, 115, 232, .12); }
 input[readonly] { background: #f8fafc; }
+select.source-select {
+  flex: 1; min-width: 0; height: 32px; padding: 0 30px 0 11px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: #fff url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%237a8698' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 11px center / 10px 6px;
+  color: var(--text); outline: none; font-size: 12px; cursor: pointer;
+  -webkit-appearance: none; appearance: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+select.source-select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(26, 115, 232, .12); }
 
 /* ---------- 按钮 ---------- */
 .btn {
