@@ -65,3 +65,9 @@
 - 上传：`node scripts/upload-release.js --only=gitee|github|all [--force-gitee] [--force-github] [--clean-gitee] [--prune-github]`，增量用 `UPLOAD_ONLY="文件名1,文件名2"`
 - 安装向导界面截图：`env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS GOEXPLORER_SETUP_SHOT="D:/app/GoExplorer/build-cache/shots/x.png" node_modules/electron/dist/electron.exe installer`
 - 沙箱环境注意：本会话里 `powershell` 子进程会挂起（20s 超时），需要进程查询请用 `tasklist` / `taskkill`；`rm -rf` 大目录会被 safe-delete 拦截，用 `cmd /c rd /s /q` 绕开（见 `build-cache/purge-rd.js`）。
+
+## 关机前最后一刻补充（21:38）
+
+- 本地提交 `eab397c`（下拉框改动 + PROGRESS.md）；Gitee 推送因代理 502 未成功，下次 `git push gitee main` 即可。
+- Gitee 的 Setup exe 已上传成功（新版 97,332,834 字节 sha `283ebf14…`）；GitHub 的 Setup 正在重传时被中断（旧附件已删、新附件可能未传完），下次重跑：`UPLOAD_ONLY="GoExplorer-Setup-1.0.0-beta.1.exe" node scripts/upload-release.js --only=github --force-github` 并 `--prune-github` 确认只剩 3 个附件。
+- 演示帧/临时目录已清理；D 盘可用 81 GB。
