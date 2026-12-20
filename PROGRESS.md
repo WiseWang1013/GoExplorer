@@ -99,3 +99,12 @@
 - **构建**：三变体 zip + 联网版 Setup + 三个离线版 Setup 全部重新生成（12:55），manifest sha256 更新。
 - **桌面**：`D:/GoExplorer-Setup-1.0.0-beta.1.exe` 与 `-Offline-x64.exe` 已替换为最新构建，sha256 与 dist-packages 一致；桌面与开始菜单快捷方式指向 `D://Go Explorer\Go Explorer.exe`（Ge 图标）。
 - **仓库**：GitHub / Gitee 上所有仓库已确认 public；Release v1.0.0-beta.1 附件重新上传中。
+
+
+### 2026-12-20 16:46 修复：切换搜索引擎后主页面（新标签页）搜索框仍用 Bing
+
+- **现象**：设置里把默认搜索引擎改成 Google 等，回到主页面在中间搜索框输入关键词，仍走 Bing。
+- **根因**：新标签页是 data: URL，引擎模板在生成时固化进 HTML；用户在引擎为 Bing 时打开的标签页，改引擎后模板仍是 Bing，且搜索框用 `location.href` 直接跳转，绕过主进程实时引擎（地址栏搜索走 navigate 一直是对的）。
+- **修复**：`src/preload/newtab.js` 的 `newtabAPI` 暴露 `go(input)` → `nav:go`；`src/shared/newtab-template.js` 搜索提交优先 `api.go(q)` 走主进程 `navigate()`（实时读 `getConfig().defaultSearchEngine`），与地址栏统一；保留本地回退。
+- **验证**：CDP 覆盖真实场景——Bing 时打开标签页→改 Google→旧标签页搜索，实际跳转 `google.com/search?q=openai`（固化模板仍 Bing 但未被使用），PASS；源码版与打包版均通过且零崩溃；完整 e2e 回归通过。
+- **重构建/发布**：三变体 zip + 四类安装包全部重建（16:35–16:36），manifest sha256 更新；覆盖安装到 D://Go Explorer，桌面与开始菜单快捷方式重建；桌面两个安装包已替换；GitHub/Gitee Release 附件重传完成（各 8 个）；代码提交 `6428afa` 已推送两端。
