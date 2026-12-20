@@ -34,33 +34,50 @@ const pruneGithub = argv.includes('--prune-github');
 
 const RELEASE_BODY = `# Go Explorer 1.0.0 Beta (v1.0.0-beta.1)
 
-多架构的 Windows 浏览器测试版，每个包都自带内核，不依赖电脑上已装的浏览器。
+多架构的 Windows 浏览器测试版，全部采用 **Chromium（Blink）内核**，每个包都自带内核，不依赖电脑上已装的浏览器。
 
 ## 包含内容
 
 | 文件 | 平台 | 内核 | 说明 |
 |---|---|---|---|
-| \`GoExplorer-Setup-1.0.0-beta.1.exe\` | 统一安装向导 | — | 在线下载对应包 → 安装 / 卸载 |
-| \`GoExplorer-1.0.0-beta.1-win-x64-chromium.zip\` | x64（Win10/11） | Blink (Chromium) | Electron 45 内嵌内核（当前唯一发布版本） |
-| \`manifest.json\` | — | — | 版本清单（文件名 / 大小 / SHA-256） |
+| \`GoExplorer-Setup-1.0.0-beta.1.exe\` | 统一安装向导（联网版，约 0.9MB） | — | 自选 Gitee / GitHub 下载源，在线下载所选版本并安装 / 卸载，**支持 Windows XP – 11** |
+| \`GoExplorer-Setup-1.0.0-beta.1-Offline-x64.exe\` | 标准版 x64 离线安装包（约 156MB） | Chromium | **无需联网**，双击即可离线安装标准版 |
+| \`GoExplorer-Setup-1.0.0-beta.1-Offline-x86.exe\` | 轻量版 x86 离线安装包（约 93MB） | Chromium | 无需联网，适合老旧 32 位电脑 |
+| \`GoExplorer-Setup-1.0.0-beta.1-Offline-Win7x64.exe\` | 兼容版 x64 离线安装包（约 98MB） | Chromium | 无需联网，专为 Windows 7 / 8 / 8.1 优化 |
+| \`GoExplorer-1.0.0-beta.1-win-x64-chromium.zip\` | 标准版 x64（Win10 / 11） | Blink (Chromium) | 免安装压缩包（Electron 45.8.2 内嵌内核） |
+| \`GoExplorer-1.0.0-beta.1-win-x86-chromium.zip\` | 轻量版 x86（Win7 ~ 11） | Blink (Chromium) | 32 位，体积更小（Electron 22.3.27） |
+| \`GoExplorer-1.0.0-beta.1-win7x64-chromium.zip\` | 兼容版 x64（Win7 / 8 / 8.1） | Blink (Chromium) | 老系统兼容包（Electron 22.3.27） |
+| \`manifest.json\` | — | — | 版本清单（文件名 / 大小 / SHA-256 / 平台 / 内核 / 版本类型） |
 
-> 当前仅发布 Chromium x64 版本；x86 / Win7 / WebView2 / Firefox 等变体已下线不再分发。
+## 三种版本
 
-> Gitee 附件单文件限制 100MB：超过 100MB 的包在 Gitee 上以 \`*.zip.part01\`、\`*.zip.part02\`… 分卷形式提供（每个 92MB），安装向导与浏览器自动更新会自动从 Gitee 下载分卷并拼接、校验 SHA-256 后解压；也可以直接从 GitHub 下载全量文件。
+- **标准版 x64**：Windows 10 / 11 64 位首选，性能最好；
+- **轻量版 x86**：Windows 7 ~ 11 的 32 位系统或老电脑；
+- **兼容版 x64**：Windows 7 / 8 / 8.1 64 位老系统专用。
+
+三个版本都是 Chromium 内核；安装向导是一个约 0.9MB 的原生 Windows 程序，**从 Windows XP 到 Windows 11 都可以运行**，安装不需要管理员权限（默认装到 D:\\Go Explorer 或当前用户目录）。
+
+## 插件系统（内置插件商店）
+
+- 浏览器内置插件商店（设置 → 插件），自动搜索 GitHub / Gitee 插件仓库，可自选下载源；
+- 插件仓库：[GitHub WiseWang1013/go-explorer-plugins](https://github.com/WiseWang1013/go-explorer-plugins) · [Gitee WiseWang1013/go-explorer-plugins](https://gitee.com/WiseWang1013/go-explorer-plugins)；
+- 插件安装后以「内嵌」方式接入浏览器（工具栏按钮、页面样式、剪贴板等），插件设置自动整合进浏览器「设置 → 插件」，支持启用 / 停用 / 卸载；
+- 内置示例插件：**复制为 Markdown 链接**、**网页深色模式**（可调强度 / 保护图片视频）；
+- 插件规范与模板见仓库 \`docs/PLUGIN-SPEC.md\` 和 \`plugins/template/\`。
 
 ## 使用方式
 
-1. 下载 \`GoExplorer-Setup-1.0.0-beta.1.exe\`（约 93MB），双击运行；
-2. 保持默认的 x64 · Chromium 选项（其它平台/内核已下线，界面会置灰标注）；
-3. 点击「下载并安装」，安装程序优先从 Gitee、其次从 GitHub 自动下载对应包（Gitee 大包自动分卷下载拼接），校验 SHA-256 后解压；
-4. 卸载：安装向导顶部切到「卸载」选择已安装版本，或使用安装目录里的 \`Uninstall Go Explorer.cmd\`，或从 Windows“已安装的应用”卸载。
+1. 联网安装：下载 \`GoExplorer-Setup-1.0.0-beta.1.exe\`（约 0.9MB），选择版本与下载源（自动 / Gitee / GitHub），点击「下载并安装」；
+2. 离线安装：下载对应离线安装包（\`...-Offline-*.exe\`），双击后直接点「立即安装」，全程无需联网；
+3. 卸载：安装向导顶部切到「卸载」选择已安装版本，或使用安装目录里的 \`Uninstall Go Explorer.cmd\`，或从 Windows“已安装的应用”卸载。
+
+> **Gitee 附件说明**：Gitee 单文件限制 100MB。超过 100MB 的 zip 在 Gitee 上以 \`*.zip.part01\`、\`*.zip.part02\`… 分卷提供（安装向导会自动下载分卷并拼接、校验 SHA-256）；x64 与 Win7x64 离线安装包超过 100MB，**请到 GitHub 下载完整离线包**，Gitee 上提供在线安装向导（0.9MB）与轻量版 x86 离线包（93MB）。
 
 ## 说明
 
-- 全部包均小于 1GB，Firefox / WebView2 / x86 / Win7 等变体已下线。
-- x64 Chromium 包使用 Electron 45.8.2 内嵌 Blink 内核。
-- 打包版数据保存在各自安装目录的 \`data/\` 下（便携式，不写系统盘用户目录）。
-- 浏览器内置自动更新（设置 → 关于 → 软件更新）：启动自动检查 Gitee / GitHub 最新 Release，自动匹配当前内核与架构的安装包，下载校验后静默替换并重启，保留 data 用户数据。
+- 打包版数据保存在各自安装目录的 \`data/\` 下（便携式，不写系统盘用户目录）；
+- 浏览器内置自动更新（设置 → 关于 → 软件更新）：启动自动检查 Gitee / GitHub 最新 Release，自动匹配当前内核与架构的安装包下载校验后静默替换并重启，保留 data 用户数据；
+- 源码仓库：[GitHub WiseWang1013/GoExplorer](https://github.com/WiseWang1013/GoExplorer) · [Gitee WiseWang1013/go-explorer](https://gitee.com/WiseWang1013/go-explorer)。
 `;
 
 function cred(host) {
@@ -83,26 +100,36 @@ function curlJson(args) {
   return { ...r, data };
 }
 
-function fileList(includeAll = false) {
+/** 发布清单：manifest 中的 3 个变体 zip + manifest.json + 联网版向导 + 全部离线版向导 */
+function collectFiles() {
   const manifest = JSON.parse(fs.readFileSync(path.join(DIST, 'manifest.json'), 'utf8'));
   const names = Object.values(manifest.packages).map((p) => p.file);
-  const setup = fs.readdirSync(DIST).find((f) => /^GoExplorer-Setup-.*\.exe$/.test(f));
-  if (setup) names.push(setup);
+  const setups = fs.readdirSync(DIST)
+    .filter((f) => /^GoExplorer-Setup-.*\.exe$/.test(f))
+    .sort((a, b) => a.length - b.length || a.localeCompare(b));
+  for (const s of setups) if (!names.includes(s)) names.push(s);
   names.push('manifest.json');
-  let list = names.map((name) => ({ name, file: path.join(DIST, name) }));
+  return names.map((name) => ({ name, file: path.join(DIST, name) }));
+}
+
+function fileList(includeAll = false) {
+  let list = collectFiles();
   // 可选：只处理指定文件（逗号分隔），用于只重传安装向导等增量同步
   const onlyFiles = (process.env.UPLOAD_ONLY || '').split(',').map((x) => x.trim()).filter(Boolean);
   if (!includeAll && onlyFiles.length) list = list.filter((x) => onlyFiles.includes(x.name));
   return list;
 }
 
+/** Gitee 附件：超过 100MB 的离线安装包无法直接提供（分卷 exe 用户无法直接运行），只传可直装的文件 */
+function giteeFileList(includeAll = false) {
+  return fileList(includeAll).filter((e) => {
+    if (!/-Offline-.*\.exe$/i.test(e.name)) return true;
+    return fs.statSync(e.file).size <= GITEE_DIRECT_LIMIT;
+  });
+}
+
 function allFileNames() {
-  const manifest = JSON.parse(fs.readFileSync(path.join(DIST, 'manifest.json'), 'utf8'));
-  const names = Object.values(manifest.packages).map((p) => p.file);
-  const setup = fs.readdirSync(DIST).find((f) => /^GoExplorer-Setup-.*\.exe$/.test(f));
-  if (setup) names.push(setup);
-  names.push('manifest.json');
-  return new Set(names);
+  return new Set(collectFiles().map((x) => x.name));
 }
 
 async function uploadGitHub() {
@@ -259,8 +286,8 @@ async function uploadGiteeRepo(repo, label, entries) {
   console.log(`[Gitee/${label}] 现有附件 ${attach.length} 个，占用 ${usedMb.toFixed(1)}MB`);
 
   const plans = entries.map((entry) => ({ entry, items: giteePlan(entry) }));
-  // 期望附件按完整清单计算（UPLOAD_ONLY 增量上传时不能把本次没选中的附件当成过期清理掉）
-  const fullEntries = fileList(true);
+  // 期望附件按完整 Gitee 清单计算（UPLOAD_ONLY 增量上传时不能把本次没选中的附件当成过期清理掉）
+  const fullEntries = giteeFileList(true);
   const desired = new Set(fullEntries.flatMap((e) => giteePlan(e).map((it) => it.name)));
   const entryNames = fullEntries.map((e) => e.name);
   const selNames = entries.map((e) => e.name);
@@ -330,7 +357,7 @@ async function uploadGiteeRepo(repo, label, entries) {
   const out = { at: new Date().toISOString(), tag: TAG };
   if (only === 'all' || only === 'github') out.github = await uploadGitHub();
   if (only === 'all' || only === 'gitee') {
-    const entries = fileList();
+    const entries = giteeFileList();
     out.gitee = await uploadGiteeRepo(GT_REPO, '主仓', entries);
   }
   fs.writeFileSync(path.join(ROOT, 'build-cache', `upload-result-${only}.json`), JSON.stringify(out, null, 2));

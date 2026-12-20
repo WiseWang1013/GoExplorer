@@ -28,6 +28,7 @@ const { getConfig, saveConfig } = require('./config');
 const { VARIANT } = require('./variant');
 const { DownloadService } = require('./download-service');
 const updater = require('./updater');
+const plugins = require('./plugins');
 const { SEARCH_ENGINES, DEFAULT_ENGINE_ID, getEngine, buildSearchURL } = require('../shared/search-engines');
 const i18n = require('../shared/i18n');
 const { buildNewTabDataURL } = require('../shared/newtab-template');
@@ -109,6 +110,7 @@ function createTab(url) {
     },
   });
   const tab = { id, view, title: '新标签页', url: url || 'about:newtab', loading: false, favicon: null };
+  plugins.attachTab(view.webContents);
 
   // 网站通过 <link rel="icon"> 声明的 favicon，取尺寸最大的一个
   view.webContents.on('page-favicon-updated', (_e, favicons) => {
@@ -520,26 +522,18 @@ function registerIPC() {
   ipcMain.handle('update:state', () => updater.getState());
   ipcMain.handle('search:default', () => getConfig().defaultSearchEngine || DEFAULT_ENGINE_ID);
 
-  // 引擎
-  // 关于页：当前版本内嵌内核信息（每个安装包只内含一种内核，按 variant.json 决定）
+  // 关于页：当前版本内嵌内核信息（均为 Chromium 内嵌内核，按 variant.json 区分架构/版本）
   ipcMain.handle('kernel:info', () => {
-    const k = VARIANT.kernel;
     const arch = VARIANT.arch === 'ia32' ? 'x86' : (VARIANT.arch || process.arch || 'x64');
-    if (k === 'webview2') {
-      return {
-        kernel: 'webview2', name: 'WebView2', engine: 'Edge WebView2', arch,
-        tagZh: '系统运行时', tagEn: 'System runtime',
-        descZh: '轻量外壳 + 系统 Microsoft Edge WebView2 运行时。',
-        descEn: 'Lightweight shell using the system Microsoft Edge WebView2 runtime.',
-        detail: `Edge WebView2 · ${arch}`,
-        appVersion: app.getVersion(),
-      };
-    }
+    const editionZh = VARIANT.platform === 'win-x86' ? '轻量版 x86'
+      : (VARIANT.platform === 'win7x64' ? '兼容版 x64（Win7 / 8 / 8.1）' : '标准版 x64');
+    const editionEn = VARIANT.platform === 'win-x86' ? 'Lite x86'
+      : (VARIANT.platform === 'win7x64' ? 'Compatible x64 (Win7 / 8 / 8.1)' : 'Standard x64');
     return {
       kernel: 'chromium', name: 'Chromium', engine: 'Blink (Chromium)', arch,
       tagZh: '内嵌 Blink', tagEn: 'Embedded Blink',
-      descZh: 'Electron 内嵌 Blink 渲染内核：标签页、下载面板、新标签页与设置全部原生集成在同一个窗口内。',
-      descEn: 'Blink rendering kernel embedded in Electron: tabs, download panel, new tab and settings are all native in one window.',
+      descZh: `${editionZh} · Electron 内嵌 Blink 渲染内核：标签页、下载面板、新标签页、插件与设置全部原生集成在同一个窗口内。`,
+      descEn: `${editionEn} · Blink rendering kernel embedded in Electron: tabs, downloads, new tab, plugins and settings are native in one window.`,
       detail: `Chromium ${process.versions.chrome || ''} · Electron ${process.versions.electron || ''} · ${arch}`,
       appVersion: app.getVersion(),
     };
@@ -548,6 +542,31 @@ function registerIPC() {
   // 剪贴板（下载面板自动粘贴链接）
   ipcMain.handle('clipboard:read', () => {
     try { return clipboard.readText(); } catch (_) { return ''; }
+  });
+  ipcMain.on('clipboard:write', (_e, text) => {
+    try { clipboard.writeText(String(text == null ? '' : text)); } catch (_) {}
+  });
+
+  // 插件（商店 / 运行时 / 设置）
+  ipcMain.handle('plugins:runtime', () => plugins.getRuntime());
+  ipcMain.handle('plugins:catalog', (_e, opts) => plugins.listCatalog(opts || {}));
+  ipcMain.handle('plugins:install', async (_e, opts) => {
+    try { return await plugins.install(opts); } catch (err) { return { ok: false, error: err.message || String(err) }; }
+  });
+  ipcMain.handle('plugins:uninstall', (_e, id) => {
+    try { return plugins.uninstall(id); } catch (err) { return { ok: false, error: err.message || String(err) }; }
+  });
+  ipcMain.handle('plugins:set-enabled', (_e, id, on) => {
+    try { return plugins.setEnabled(id, on); } catch (err) { return { ok: false, error: err.message || String(err) }; }
+  });
+  ipcMain.handle('plugins:set-source', (_e, source) => {
+    try { return plugins.setSource(source); } catch (err) { return { ok: false, error: err.message || String(err) }; }
+  });
+  ipcMain.handle('plugins:set-setting', (_e, id, key, value) => {
+    try { return plugins.setSetting(id, key, value); } catch (err) { return { ok: false, error: err.message || String(err) }; }
+  });
+  ipcMain.handle('plugins:set-page-css', (_e, id, css) => {
+    try { return plugins.setPageCSS(id, css); } catch (err) { return { ok: false, error: err.message || String(err) }; }
   });
 
   // 下载
@@ -622,6 +641,11 @@ if (!gotLock) {
     Menu.setApplicationMenu(null);
     registerIPC();
     await downloads.start();
+    plugins.init({
+      getUserData: () => app.getPath('userData'),
+      onChange: (rt) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('plugins:changed', rt); },
+      onSettings: (ev) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('plugins:settings', ev); },
+    });
     createWindow();
     updater.init({ getWin: () => mainWindow });
     createTab();
@@ -637,6 +661,31 @@ if (!gotLock) {
         createTab, switchTab, closeTab, navigate, getConfig,
         clipboard,
       }).catch((err) => { console.error('[demo] 录制失败:', err); app.quit(); });
+    }
+    // 自动化 UI 测试钩子（仅显式设置环境变量时生效）：在界面渲染进程里执行指定脚本并截图
+    if (process.env.GOEXPLORER_UI_TEST_SCRIPT) {
+      setTimeout(async () => {
+        try {
+          const code = fs.readFileSync(process.env.GOEXPLORER_UI_TEST_SCRIPT, 'utf8');
+          const res = await mainWindow.webContents.executeJavaScript(code, true);
+          console.log('[ui-test] RESULT ' + JSON.stringify(res));
+          try {
+            const at = getActive();
+            if (at) {
+              const page = await at.view.webContents.executeJavaScript('({ title: document.title, filter: getComputedStyle(document.documentElement).filter, bg: getComputedStyle(document.documentElement).backgroundColor, imgFilter: (document.querySelector("img") ? getComputedStyle(document.querySelector("img")).filter : "") })');
+              console.log('[ui-test] PAGE ' + JSON.stringify(page));
+            }
+          } catch (_) { /* ignore */ }
+          if (process.env.GOEXPLORER_UI_TEST_SHOT) {
+            const img = await mainWindow.webContents.capturePage();
+            fs.writeFileSync(process.env.GOEXPLORER_UI_TEST_SHOT, img.toPNG());
+            console.log('[ui-test] SHOT ' + process.env.GOEXPLORER_UI_TEST_SHOT);
+          }
+        } catch (e) {
+          console.log('[ui-test] ERROR ' + (e && e.stack ? e.stack : e));
+        }
+        app.exit(0);
+      }, Number(process.env.GOEXPLORER_UI_TEST_DELAY || 3000));
     }
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {

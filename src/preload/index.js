@@ -50,8 +50,21 @@ contextBridge.exposeInMainWorld('goExplorer', {
   getUpdateState: () => call('update:state'),
   onUpdateState: (cb) => listen('update:state', cb),
 
+  // 插件
+  getPluginsRuntime: () => call('plugins:runtime'),
+  getPluginCatalog: (opts) => call('plugins:catalog', opts),
+  installPlugin: (opts) => call('plugins:install', opts),
+  uninstallPlugin: (id) => call('plugins:uninstall', id),
+  setPluginEnabled: (id, on) => ipcRenderer.invoke('plugins:set-enabled', id, on),
+  setPluginSource: (source) => call('plugins:set-source', source),
+  setPluginSetting: (id, key, value) => ipcRenderer.invoke('plugins:set-setting', id, key, value),
+  setPluginPageCSS: (id, css) => ipcRenderer.invoke('plugins:set-page-css', id, css),
+  onPluginsChanged: (cb) => listen('plugins:changed', cb),
+  onPluginSettings: (cb) => listen('plugins:settings', cb),
+
   // 下载
   readClipboard: () => call('clipboard:read'),
+  writeClipboard: (text) => send('clipboard:write', text),
   listDownloads: () => call('download:list'),
   startDownload: (url) => call('download:start', url),
   pauseDownload: (id) => call('download:pause', id),

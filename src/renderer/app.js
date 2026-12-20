@@ -42,6 +42,7 @@ function applyI18n() {
   $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
   $$('[data-i18n-placeholder]').forEach((el) => { el.placeholder = t(el.dataset.i18nPlaceholder); });
   $$('[data-i18n-title]').forEach((el) => { el.title = t(el.dataset.i18nTitle); });
+  try { if (typeof refreshPluginViews === 'function') refreshPluginViews(); } catch (_) { /* ignore */ }
 }
 
 // ---------- 面板遮罩：隐藏原生 BrowserView，避免设置/下载面板被网页盖住 ----------
@@ -116,6 +117,13 @@ function init() {
       tabs = list || [];
       renderTabs();
     } catch (e) { warn('listTabs', e.message); }
+
+    // 插件系统：先恢复已安装插件（含工具栏按钮），插件商店在打开设置→插件时加载
+    try {
+      api.onPluginsChanged((rt) => { applyPluginRuntime(rt); });
+      api.onPluginSettings((ev) => handlePluginSettingsEvent(ev));
+      await loadPlugins();
+    } catch (e) { warn('插件初始化失败', e.message); }
   })().catch((e) => warn('初始化未完成', e.message));
 }
 
@@ -290,6 +298,10 @@ function refreshSettings() {
 function switchSection(name) {
   $$('.sp-nav-item').forEach((b) => b.classList.toggle('active', b.dataset.section === name));
   $$('.sp-section').forEach((s) => s.classList.toggle('active', s.dataset.section === name));
+  if (name === 'plugins') {
+    if (!pluginCatalogLoaded && !pluginCatalogLoading) loadPluginCatalog(false);
+    renderInstalledPlugins();
+  }
 }
 
 // ---------- 下载 ----------
@@ -570,6 +582,18 @@ function bindEvents() {
   on('#win-max', 'click', () => api.maximize());
   on('#win-close', 'click', () => api.close());
 
+  // 插件商店：下载源、搜索、刷新
+  on('#plugin-source', 'change', async (e) => {
+    try { await api.setPluginSource(e.target.value); } catch (err) { warn('保存插件下载源失败', err.message); }
+    loadPluginCatalog(true);
+  });
+  on('#plugin-refresh-btn', 'click', () => loadPluginCatalog(true));
+  const pSearch = $('#plugin-search');
+  if (pSearch) pSearch.addEventListener('input', () => {
+    clearTimeout(pSearch._t);
+    pSearch._t = setTimeout(renderStoreList, 180);
+  });
+
   // 点击面板外部关闭（不含按钮与面板本身）
   document.addEventListener('mousedown', (e) => {
     if (!e.target.closest('#download-panel') && !e.target.closest('#btn-download')
@@ -590,6 +614,362 @@ function showToast(msg) {
   toast.style.display = 'block';
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { toast.style.display = 'none'; }, 2200);
+}
+
+// ==================== 插件系统（渲染进程） ====================
+// 插件包 = plugin.json（清单）+ main.js（入口）。入口代码在浏览器 UI 渲染进程中执行，
+// 通过受限的 api 对象使用工具栏按钮、标签页、剪贴板、通知、页面样式与插件设置。
+let pluginRuntime = { source: 'auto', plugins: [], installed: [], lastError: '' };
+let pluginCatalogAll = [];
+let pluginCatalogInfo = { ok: false, provider: '', base: '', updatedAt: '', errors: [], error: '' };
+let pluginCatalogLoaded = false;
+let pluginCatalogLoading = false;
+let pluginInstallingId = '';
+const pluginSettingListeners = {}; // pluginId -> [fn]
+
+const PLUGIN_DEFAULT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h4v3a2 2 0 104 0V3h2a2 2 0 012 2v4h-3a2 2 0 100 4h3v4a2 2 0 01-2 2h-4v-3a2 2 0 10-4 0v3H5a2 2 0 01-2-2v-4h3a2 2 0 100-4H3V5a2 2 0 012-2h4z"/></svg>';
+
+function isZh() {
+  return !String((config && config.language) || 'zh-CN').toLowerCase().startsWith('en');
+}
+
+function sanitizeSvg(svg) {
+  let s = String(svg || '').trim();
+  if (!s || s.length > 4000 || !/^<svg[\s>]/i.test(s)) return '';
+  return s.replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
+function pluginIcon(manifest) {
+  const svg = manifest && manifest.icon ? sanitizeSvg(manifest.icon) : '';
+  return svg || PLUGIN_DEFAULT_ICON;
+}
+
+function pluginName(m) { return (isZh() ? (m.name || m.nameEn) : (m.nameEn || m.name)) || m.id; }
+function pluginDesc(m) { return (isZh() ? (m.description || m.descriptionEn) : (m.descriptionEn || m.description)) || ''; }
+
+function installedEntry(id) {
+  return (pluginRuntime.installed || []).find((x) => x.manifest.id === id) || null;
+}
+
+function addPluginButton(pid, opts) {
+  const o = opts || {};
+  const box = $('#plugin-buttons');
+  if (!box) return { remove() {}, setActive() {}, setTitle() {} };
+  const btn = document.createElement('button');
+  btn.className = 'icon-btn plugin-btn';
+  btn.dataset.plugin = pid;
+  btn.title = String(o.title || pid);
+  btn.innerHTML = sanitizeSvg(o.icon) || PLUGIN_DEFAULT_ICON;
+  btn.addEventListener('click', async () => {
+    try {
+      if (typeof o.onClick === 'function') await o.onClick();
+    } catch (e) {
+      warn('插件按钮出错 ' + pid, e && e.message);
+      showToast(t('plugins.failed', (e && e.message) || String(e)));
+    }
+  });
+  box.appendChild(btn);
+  return {
+    remove() { try { btn.remove(); } catch (_) {} },
+    setTitle(title) { if (title != null) btn.title = String(title); },
+    setActive(on) { btn.classList.toggle('active', !!on); },
+  };
+}
+
+function createPluginApi(manifest) {
+  const pid = manifest.id;
+  const apiObj = {
+    plugin: { id: pid, version: manifest.version, name: pluginName(manifest), manifest },
+    settings: {
+      get: async () => {
+        const inst = installedEntry(pid);
+        return (inst && inst.settings) ? Object.assign({}, inst.settings) : {};
+      },
+      set: async (patch) => {
+        const r = await api.setPluginSetting(pid, null, patch || {});
+        if (!r || !r.ok) throw new Error((r && r.error) || '保存设置失败');
+        return r.settings || {};
+      },
+      onChange: (cb) => {
+        if (typeof cb !== 'function') return () => {};
+        if (!pluginSettingListeners[pid]) pluginSettingListeners[pid] = [];
+        pluginSettingListeners[pid].push(cb);
+        return () => {
+          pluginSettingListeners[pid] = (pluginSettingListeners[pid] || []).filter((f) => f !== cb);
+        };
+      },
+    },
+    toolbar: {
+      addButton: (o) => addPluginButton(pid, o),
+    },
+    tabs: {
+      getActive: async () => {
+        const cur = tabs.find((x) => x.id === activeId);
+        return cur ? { id: cur.id, title: cur.title || '', url: cur.url || '' } : null;
+      },
+      list: async () => tabs.map((x) => ({ id: x.id, title: x.title || '', url: x.url || '' })),
+      create: (url) => { api.newTab(url || undefined); },
+    },
+    clipboard: {
+      write: (text) => { try { api.writeClipboard(String(text == null ? '' : text)); } catch (_) {} },
+      read: () => api.readClipboard(),
+    },
+    notify: (text) => showToast(String(text == null ? '' : text)),
+    styles: {
+      setPageCSS: (css) => { api.setPluginPageCSS(pid, String(css == null ? '' : css)).catch(() => {}); },
+    },
+  };
+  return apiObj;
+}
+
+function applyPluginRuntime(rt) {
+  pluginRuntime = rt && typeof rt === 'object' ? rt : { source: 'auto', plugins: [], installed: [] };
+  const box = $('#plugin-buttons');
+  if (box) box.innerHTML = '';
+  for (const p of (pluginRuntime.plugins || [])) {
+    try {
+      // 插件入口在渲染进程内以受限 api 对象运行
+      const fn = new Function('api', String(p.code || ''));
+      fn(createPluginApi(p.manifest));
+    } catch (e) {
+      warn('插件加载失败 ' + (p.manifest && p.manifest.id), e && e.message);
+      showToast(t('plugins.failed', (p.manifest && p.manifest.name || '') + ': ' + ((e && e.message) || e)));
+    }
+  }
+  const srcSel = $('#plugin-source');
+  if (srcSel && pluginRuntime.source) srcSel.value = pluginRuntime.source;
+  renderInstalledPlugins();
+  renderStoreList();
+}
+
+function handlePluginSettingsEvent(ev) {
+  if (!ev || !ev.id) return;
+  const inst = installedEntry(ev.id);
+  if (inst) inst.settings = ev.settings || inst.settings;
+  for (const p of (pluginRuntime.plugins || [])) {
+    if (p.manifest.id === ev.id) p.settings = ev.settings || p.settings;
+  }
+  const list = pluginSettingListeners[ev.id] || [];
+  for (const cb of list) {
+    try { cb(ev.settings || {}, ev.key, ev.value); } catch (e) { warn('插件设置回调出错', e.message); }
+  }
+}
+
+async function loadPlugins() {
+  try {
+    const rt = await api.getPluginsRuntime();
+    applyPluginRuntime(rt);
+  } catch (e) { warn('读取插件失败', e.message); }
+}
+
+async function loadPluginCatalog(refresh) {
+  if (pluginCatalogLoading) return;
+  pluginCatalogLoading = true;
+  const status = $('#plugin-store-status');
+  if (status) { status.classList.remove('error'); status.textContent = t('plugins.loading'); }
+  const source = ($('#plugin-source') && $('#plugin-source').value) || 'auto';
+  const query = ($('#plugin-search') && $('#plugin-search').value.trim()) || '';
+  try {
+    const r = await api.getPluginCatalog({ source, query, refresh: !!refresh });
+    pluginCatalogInfo = r || { ok: false, plugins: [], error: 'no response' };
+    pluginCatalogAll = (r && r.plugins) || [];
+    pluginCatalogLoaded = true;
+  } catch (e) {
+    pluginCatalogInfo = { ok: false, plugins: [], error: e.message || String(e) };
+    pluginCatalogAll = [];
+  }
+  pluginCatalogLoading = false;
+  if (status) {
+    if (pluginCatalogInfo.ok) {
+      status.classList.remove('error');
+      const prov = pluginCatalogInfo.provider === 'github' ? 'GitHub' : 'Gitee';
+      const n = pluginCatalogAll.length;
+      status.textContent = `${t('plugins.from', prov)} · ${n} ${isZh() ? '个插件' : (n === 1 ? 'plugin' : 'plugins')}${pluginCatalogInfo.updatedAt ? ' · ' + pluginCatalogInfo.updatedAt : ''}`;
+    } else {
+      status.classList.add('error');
+      status.textContent = t('plugins.loadError', pluginCatalogInfo.error || '');
+    }
+  }
+  renderStoreList();
+}
+
+function storeMatchesQuery(p, q) {
+  if (!q) return true;
+  const hay = [p.id, p.name, p.nameEn, p.description, p.descriptionEn, (p.tags || []).join(' ')].join(' ').toLowerCase();
+  return hay.includes(q.toLowerCase());
+}
+
+function renderStoreList() {
+  const box = $('#plugin-store-list');
+  if (!box) return;
+  const q = ($('#plugin-search') && $('#plugin-search').value.trim()) || '';
+  const items = pluginCatalogAll.filter((p) => storeMatchesQuery(p, q));
+  if (!pluginCatalogLoaded) { box.innerHTML = ''; return; }
+  if (!items.length) {
+    box.innerHTML = `<div class="plugin-empty">${escapeHtml(pluginCatalogInfo.ok ? t('plugins.empty') : (pluginCatalogInfo.error || ''))}</div>`;
+    return;
+  }
+  box.innerHTML = items.map((p) => {
+    const name = isZh() ? (p.name || p.nameEn) : (p.nameEn || p.name);
+    const desc = isZh() ? (p.description || p.descriptionEn) : (p.descriptionEn || p.description);
+    const tags = (p.tags || []).slice(0, 4).map((x) => `<span class="tag">${escapeHtml(x)}</span>`).join('');
+    let action = '';
+    if (pluginInstallingId === p.id) action = `<button class="btn primary sm" disabled>${escapeHtml(t('plugins.installing'))}</button>`;
+    else if (p.hasUpdate) action = `<button class="btn primary sm" data-op="install" data-id="${escapeHtml(p.id)}">${escapeHtml(t('plugins.update', p.version))}</button>`;
+    else if (p.installed) action = `<button class="btn sm" disabled>${escapeHtml(t('plugins.installed'))}</button>`;
+    else action = `<button class="btn primary sm" data-op="install" data-id="${escapeHtml(p.id)}">${escapeHtml(t('plugins.install'))}</button>`;
+    const sizeTxt = p.size ? fmtSize(p.size) : '';
+    return `<div class="plugin-card">
+      <span class="p-icon">${sanitizeSvg(p.icon) || PLUGIN_DEFAULT_ICON}</span>
+      <div class="p-body">
+        <div class="p-title">${escapeHtml(name)}<span class="p-ver">v${escapeHtml(p.version)}</span>${tags}</div>
+        <div class="p-desc">${escapeHtml(desc || '')}</div>
+        <div class="p-meta">${p.author ? escapeHtml((isZh() ? '作者 ' : 'by ') + p.author) + ' · ' : ''}${escapeHtml(p.provider === 'github' ? 'GitHub' : 'Gitee')}${sizeTxt ? ' · ' + sizeTxt : ''}</div>
+      </div>
+      <div class="p-actions">${action}</div>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('button[data-op="install"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = pluginCatalogAll.find((x) => x.id === btn.dataset.id);
+      if (item) installPluginFlow(item);
+    });
+  });
+}
+
+async function installPluginFlow(item) {
+  if (pluginInstallingId) return;
+  pluginInstallingId = item.id;
+  renderStoreList();
+  let r;
+  try {
+    r = await api.installPlugin({ id: item.id, base: item.base });
+  } catch (e) { r = { ok: false, error: e.message || String(e) }; }
+  pluginInstallingId = '';
+  if (r && r.ok) {
+    const wasUpdate = !!item.installed;
+    item.installed = true;
+    item.installedVersion = r.version || item.version;
+    item.hasUpdate = false;
+    item.enabled = true;
+    showToast(wasUpdate ? t('plugins.updateOk', r.version || item.version) : t('plugins.installOk', pluginName(item)));
+  } else {
+    showToast(t('plugins.installFail', (r && r.error) || ''));
+  }
+  renderStoreList();
+  renderInstalledPlugins();
+}
+
+function refreshPluginViews() {
+  renderInstalledPlugins();
+  renderStoreList();
+}
+
+function renderInstalledPlugins() {
+  const box = $('#plugin-installed-list');
+  if (!box) return;
+  const installed = pluginRuntime.installed || [];
+  if (!installed.length) {
+    box.innerHTML = `<div class="plugin-empty">${escapeHtml(t('plugins.noInstalled'))}</div>`;
+    return;
+  }
+  box.innerHTML = installed.map((it) => {
+    const m = it.manifest;
+    const id = escapeHtml(m.id);
+    const name = escapeHtml(pluginName(m));
+    const settingsHtml = (m.settings || []).length
+      ? `<div class="plugin-settings">${m.settings.map((def) => pluginSettingRowHtml(m, def, it.settings || {})).join('')}</div>`
+      : `<div class="plugin-nosettings">${escapeHtml(t('plugins.noSettings'))}</div>`;
+    return `<div class="plugin-item" data-plugin="${id}">
+      <div class="plugin-item-head">
+        <span class="p-icon">${pluginIcon(m)}</span>
+        <div class="p-body">
+          <div class="p-title">${name}<span class="p-ver">v${escapeHtml(m.version)}</span><span class="tag${it.enabled ? ' on' : ''}">${escapeHtml(it.enabled ? t('plugins.enabled') : t('plugins.disabled'))}</span></div>
+          <div class="p-sub">${escapeHtml(pluginDesc(m) || '')}</div>
+        </div>
+        <div class="p-actions">
+          <span class="plugin-switch${it.enabled ? ' on' : ''}" data-op="toggle" data-id="${id}" title="${escapeHtml(it.enabled ? t('plugins.disabled') : t('plugins.enabled'))}"></span>
+          <button class="btn" data-op="uninstall" data-id="${id}">${escapeHtml(t('plugins.uninstall'))}</button>
+        </div>
+      </div>
+      ${settingsHtml}
+    </div>`;
+  }).join('');
+
+  box.querySelectorAll('[data-op="toggle"]').forEach((el) => {
+    el.addEventListener('click', async () => {
+      const id = el.dataset.id;
+      const inst = installedEntry(id);
+      if (!inst) return;
+      const r = await api.setPluginEnabled(id, !inst.enabled);
+      if (r && !r.ok) showToast(r.error || '');
+    });
+  });
+  box.querySelectorAll('[data-op="uninstall"]').forEach((el) => {
+    el.addEventListener('click', async () => {
+      const id = el.dataset.id;
+      const inst = installedEntry(id);
+      if (!inst) return;
+      if (!confirm(t('plugins.uninstallConfirm', pluginName(inst.manifest)))) return;
+      const r = await api.uninstallPlugin(id);
+      if (r && r.ok) showToast(t('plugins.uninstallOk', pluginName(inst.manifest)));
+      else showToast((r && r.error) || '');
+    });
+  });
+  box.querySelectorAll('[data-setting-plugin]').forEach((el) => {
+    const pid = el.dataset.settingPlugin;
+    const key = el.dataset.settingKey;
+    const type = el.dataset.settingType;
+    const evt = (type === 'boolean' || type === 'select') ? 'change' : 'change';
+    el.addEventListener(evt, async () => {
+      let val;
+      if (type === 'boolean') val = el.value === 'true';
+      else if (type === 'number') val = Number(el.value);
+      else val = el.value;
+      const r = await api.setPluginSetting(pid, key, val);
+      if (!r || !r.ok) {
+        showToast((r && r.error) || '');
+        return;
+      }
+      const inst = installedEntry(pid);
+      if (inst) inst.settings = r.settings;
+      const p = (pluginRuntime.plugins || []).find((x) => x.manifest.id === pid);
+      if (p) p.settings = r.settings;
+    });
+  });
+}
+
+function pluginSettingRowHtml(manifest, def, settings) {
+  const zh = isZh();
+  const id = escapeHtml(manifest.id);
+  const key = escapeHtml(def.key);
+  const label = escapeHtml(zh ? (def.label || def.labelEn || def.key) : (def.labelEn || def.label || def.key));
+  const hint = escapeHtml(zh ? (def.hint || def.hintEn || '') : (def.hintEn || def.hint || ''));
+  const cur = Object.prototype.hasOwnProperty.call(settings, def.key) ? settings[def.key] : def.default;
+  let control = '';
+  if (def.type === 'boolean') {
+    control = `<select class="control short" data-setting-plugin="${id}" data-setting-key="${key}" data-setting-type="boolean">
+      <option value="true"${cur ? ' selected' : ''}>${escapeHtml(zh ? '开启' : 'On')}</option>
+      <option value="false"${!cur ? ' selected' : ''}>${escapeHtml(zh ? '关闭' : 'Off')}</option>
+    </select>`;
+  } else if (def.type === 'number') {
+    const min = typeof def.min === 'number' ? ` min="${def.min}"` : '';
+    const max = typeof def.max === 'number' ? ` max="${def.max}"` : '';
+    control = `<input class="control short" type="number"${min}${max} value="${escapeHtml(String(cur == null ? '' : cur))}" data-setting-plugin="${id}" data-setting-key="${key}" data-setting-type="number">`;
+  } else if (def.type === 'select') {
+    const opts = (def.options || []).map((o) => `<option value="${escapeHtml(o.value)}"${String(o.value) === String(cur) ? ' selected' : ''}>${escapeHtml(zh ? (o.label || o.labelEn) : (o.labelEn || o.label))}</option>`).join('');
+    control = `<select class="control" data-setting-plugin="${id}" data-setting-key="${key}" data-setting-type="select">${opts}</select>`;
+  } else if (def.type === 'textarea') {
+    control = `<textarea class="control" data-setting-plugin="${id}" data-setting-key="${key}" data-setting-type="textarea">${escapeHtml(cur == null ? '' : cur)}</textarea>`;
+  } else {
+    control = `<input class="control" type="text" value="${escapeHtml(cur == null ? '' : cur)}" data-setting-plugin="${id}" data-setting-key="${key}" data-setting-type="text">`;
+  }
+  return `<div class="setting-row">
+    <div class="setting-info"><div class="setting-label">${label}</div>${hint ? `<div class="setting-hint">${hint}</div>` : ''}</div>
+    ${control}
+  </div>`;
 }
 
 init();

@@ -71,3 +71,13 @@
 - 本地提交 `eab397c`（下拉框改动 + PROGRESS.md）；Gitee 推送因代理 502 未成功，下次 `git push gitee main` 即可。
 - Gitee 的 Setup exe 已上传成功（新版 97,332,834 字节 sha `283ebf14…`）；GitHub 的 Setup 正在重传时被中断（旧附件已删、新附件可能未传完），下次重跑：`UPLOAD_ONLY="GoExplorer-Setup-1.0.0-beta.1.exe" node scripts/upload-release.js --only=github --force-github` 并 `--prune-github` 确认只剩 3 个附件。
 - 演示帧/临时目录已清理；D 盘可用 81 GB。
+
+---
+
+## 2026-12-20 续：三版本 Chromium + 插件框架 + 原生安装向导 + 离线安装包
+
+- **三变体**：`win-x64-chromium`（标准版 x64，Electron 45.8.2，162,361,553B）、`win-x86-chromium`（轻量版 x86，Electron 22.3.27 ia32，96,627,421B）、`win7x64-chromium`（兼容版 x64，Electron 22.3.27 x64，102,323,497B），全部 Chromium(Blink) 内核；`build-variants.js` 构建后自动删 `build-out`。
+- **插件框架**：`src/main/plugins.js` + `src/main/zip.js` + preload/IPC + 设置→插件页（商店/已安装/设置/启用停用/卸载）+ 工具栏按钮 + 页面 CSS 注入；插件仓库 `D:/app/go-explorer-plugins` 已建（GitHub + Gitee，公开），含 `registry.json`、2 个示例插件 zip、`docs/PLUGIN-SPEC.md`、`schema/plugin.schema.json`、`tools/pack.js`、`plugins/template/`。
+- **原生安装向导**：`installer/native`（.NET 4.0 WinForms，约 0.9MB，XP–11 通用，无需管理员），Core.cs / Ui.cs / MainForm.cs / Program.cs；安装 + 卸载 + 进度 + 完成页，支持下载源下拉、离线内嵌、自卸载（临时副本）、命令行 `/install`、`/uninstall`、自动化测试钩子。
+- **安装包**：`scripts/build-setup.js` 重写，产出 `GoExplorer-Setup-1.0.0-beta.1.exe`（联网版 0.9MB）与 `-Offline-x64.exe`（155.7MB）/ `-Offline-x86.exe`（93.0MB）/ `-Offline-Win7x64.exe`（98.4MB）。
+- **验证**：向导中英文/离线界面截图、本地源在线安装→卸载、离线包安装→自卸载、打包版启动→插件商店拉取 Gitee 目录 2 个插件，均通过。

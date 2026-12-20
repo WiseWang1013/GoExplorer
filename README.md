@@ -39,13 +39,19 @@
 
 ---
 
-## 二、关于"多内核"的说明
+## 二、关于内核与版本（全部 Chromium 内核）
 
-- **Chromium(Blink)**：真正内嵌的浏览内核（Electron 内嵌 Blink），标签页都在它上面渲染，是当前**唯一发布**的版本（`win-x64-chromium`）。
-- **Edge WebView2**：约 0.3 MB 的 .NET 原生外壳 + 系统 WebView2 运行时（Win11 内置），作为可选变体保留源码，**1.0.0 Beta 起不再构建、不再分发**，安装向导中对应卡片置灰标注「暂未提供」。
-- **Firefox(Gecko)**：经过评估已**下线**。Gecko 是独立的多进程渲染引擎，无法真正塞进 Electron 窗口内（之前的方案只能另开内置 Gecko 窗口），不符合"内核内嵌在浏览器里"的定位，因此自 1.0.0 Beta 起不再构建、不再在安装向导中提供，相关代码与运行时已移除。
+自 1.0.0 Beta 起**所有版本统一采用 Chromium（Blink）内核**（Electron 内嵌），每个安装包自带内核，不依赖电脑上已装的浏览器。提供三种类型，同时满足新老系统：
 
-1.0.0 Beta 当前仅发布 **Chromium x64** 一个变体，安装包自带内核，不依赖用户电脑上已装的浏览器。
+| 类型 | 变体 ID | 内核 / 运行时 | 适用系统 |
+|---|---|---|---|
+| 标准版 x64 | `win-x64-chromium` | Electron 45.8.2（Blink / Chromium） | Windows 10 / 11 64 位，性能最好 |
+| 轻量版 x86 | `win-x86-chromium` | Electron 22.3.27（32 位，Blink / Chromium） | Windows 7 ~ 11（32 位老电脑） |
+| 兼容版 x64 | `win7x64-chromium` | Electron 22.3.27（64 位，Blink / Chromium） | Windows 7 / 8 / 8.1 老系统优化 |
+
+- **Edge WebView2**、**Firefox(Gecko)（含旧 `src/webview2`、`src/firefox` 外壳）均已下线并清理**，不再构建与分发。
+- **安装向导**：原生 .NET 4.0 WinForms 单文件程序（约 0.9MB），**兼容 Windows XP 一直到 Windows 11**，不需要管理员权限；提供联网版（按所选下载源在线下载）与离线版（内嵌完整 zip，无需联网）。
+- **插件系统**：内置插件商店（设置 → 插件），自动搜索 GitHub / Gitee 插件仓库（`WiseWang1013/go-explorer-plugins`），可自选下载源；插件以「内嵌」方式接入浏览器（工具栏按钮、页面样式、剪贴板等），插件设置自动整合进浏览器设置页；插件框架与规范见该仓库 `docs/PLUGIN-SPEC.md`。
 
 ---
 
@@ -65,12 +71,13 @@
   - 快捷方式使用各网站官方 favicon（必应、谷歌、GitHub、B站、知乎等）。
   - 点击右下角「自定义」可进入编辑模式，**添加/删除快捷方式**，配置持久化到 `config.json`。
 - **界面语言可切换**：设置 → 常规 → 界面语言，支持 简体中文 / English，切换即时生效。字典在 `src/shared/i18n.js`。
-- **设置面板**：右侧滑出式正常弹窗（带遮罩），风格与整体统一，分六类：常规、搜索引擎、下载、外观、渲染引擎、关于。
+- **设置面板**：右侧滑出式正常弹窗（带遮罩），风格与整体统一，分六类：常规、搜索引擎、下载、外观、插件、关于。
   - 常规：界面语言、启动页（新标签页 / 自定义网址）
   - 搜索引擎：卡片式选择默认引擎
   - 下载：下载目录、并行连接数、分块大小
   - 外观：主题（浅色 / 深色 / 跟随系统）
-  - 渲染引擎：查看各引擎状态，外部引擎可"打开当前页"
+  - 插件：内置插件商店（搜索 + 下载源选择：自动 / Gitee / GitHub；安装 / 更新）+ 已安装插件的启用开关、卸载与插件自带设置项
+  - 关于：内嵌内核信息、软件更新
 - **图标**：全站统一使用线性描边 SVG（stroke 风格），克制简洁；应用图标为用户提供的毛笔"Go"字，已转多尺寸 ICO（`assets/app.ico`）。
 
 ---
@@ -177,7 +184,10 @@ D:/app/GoExplorer/
 │   ├── main/                 # Electron 主进程
 │   │   ├── index.js          # 窗口/标签/导航/IPC/生命周期
 │   │   ├── config.js         # 配置持久化
-│   │   ├── engine-manager.js # 引擎检测与调度
+│   │   ├── engine-manager.js # 内核/变体信息
+│   │   ├── plugins.js        # 插件框架：商店目录、下载校验、安装/卸载、设置、页面 CSS 注入
+│   │   ├── zip.js            # 零依赖 ZIP 读取/解压（安装插件）
+│   │   ├── updater.js        # 自动更新（Gitee / GitHub Release）
 │   │   └── download-service.js # Go 服务生命周期 + HTTP 客户端
 │   ├── preload/index.js      # 安全桥接（contextBridge）
 │   ├── preload/newtab.js     # 新标签页专用桥接（快捷方式读写）
@@ -192,10 +202,18 @@ D:/app/GoExplorer/
 │   ├── main.go               # HTTP API 路由
 │   ├── manager.go            # 下载核心逻辑
 │   └── types.go              # 数据结构
+├── installer/native/         # 原生安装向导（.NET 4.0 WinForms，XP–11 通用，产物约 0.9MB）
+│   ├── Core.cs               # 清单解析、下载/分卷/缓存、SHA-256、解压、快捷方式、卸载、离线内嵌
+│   ├── Ui.cs / MainForm.cs   # 安装/卸载界面（版本卡片、下载源下拉、进度、完成、卸载列表）
+│   └── Program.cs            # 入口 + /install、/uninstall 命令行
 ├── assets/app.ico            # 应用图标（用户提供的毛笔 Go 字，多尺寸）
 ├── scripts/
 │   ├── start.js              # 启动编排
+│   ├── build-variants.js     # 构建三个 Chromium 变体 zip + manifest.json
+│   ├── build-setup.js        # 编译原生向导 + 生成联网版 / 离线版安装包
+│   ├── upload-release.js     # 上传 GitHub / Gitee Release（Gitee 自动分卷）
 │   └── make-icon.js          # PNG→ICO 生成脚本
+├── D:/app/go-explorer-plugins/  # 插件仓库（独立 git 仓库：规范、schema、打包工具、示例插件、registry）
 ├── bin/                      # 编译产物（gitignore）
 └── downloads/                # 默认下载目录（gitignore）
 ```
@@ -251,55 +269,59 @@ D:/app/GoExplorer/
 
 ---
 
-## 十一、1.0.0 Beta：多架构版本、全新安装向导与自动更新
+## 十一、1.0.0 Beta：三版本 Chromium、原生安装向导、插件系统与自动更新
 
-自 `1.0.0-beta.1` 起，当前仅发布 **Chromium（内嵌 Blink）x64** 一个变体（`win-x64-chromium`）；**安装包自带内核**，不依赖用户电脑上已装的浏览器。配套全新的统一安装向导（安装 + 卸载），浏览器内置自动更新。x86 / Win7 / WebView2 等其它变体已下线不再构建与分发（安装向导中自动置灰标注「暂未提供」）。
+自 `1.0.0-beta.1` 起**全部版本统一采用 Chromium（Blink）内核**，分为三种类型；配套约 0.9MB 的原生安装向导（联网版 + 离线版，Windows XP – 11 通用）、内置插件商店（GitHub / Gitee 双仓库）与浏览器自动更新。
 
 ### 版本矩阵（`dist-packages/`）
 
 | 文件 | 平台 | 内核 | 大小 | 说明 |
 |---|---|---|---|---|
-| `GoExplorer-Setup-1.0.0-beta.1.exe` | 统一安装向导 | — | ~93 MB | 选系统/内核 → 在线下载 → 安装 / 卸载 |
-| `GoExplorer-1.0.0-beta.1-win-x64-chromium.zip` | x64（Win10/11） | Blink (Chromium) | ~154 MB | Electron 45 内嵌内核 |
-| `manifest.json` | — | — | ~0.4 KB | 文件名 / 大小 / SHA-256 |
+| `GoExplorer-Setup-1.0.0-beta.1.exe` | 统一安装向导（联网版） | — | ~0.9 MB | 选版本 + 选下载源 → 在线下载 → 安装 / 卸载；XP–11 通用 |
+| `GoExplorer-Setup-1.0.0-beta.1-Offline-x64.exe` | 标准版 x64 离线包 | 内嵌 zip | ~156 MB | 无需联网直接安装 |
+| `GoExplorer-Setup-1.0.0-beta.1-Offline-x86.exe` | 轻量版 x86 离线包 | 内嵌 zip | ~93 MB | 无需联网直接安装 |
+| `GoExplorer-Setup-1.0.0-beta.1-Offline-Win7x64.exe` | 兼容版 x64 离线包 | 内嵌 zip | ~98 MB | 无需联网直接安装 |
+| `GoExplorer-1.0.0-beta.1-win-x64-chromium.zip` | 标准版 x64（Win10/11） | Blink (Chromium) | ~155 MB | Electron 45.8.2 内嵌内核 |
+| `GoExplorer-1.0.0-beta.1-win-x86-chromium.zip` | 轻量版 x86（Win7–11） | Blink (Chromium) | ~92 MB | Electron 22.3.27 32 位 |
+| `GoExplorer-1.0.0-beta.1-win7x64-chromium.zip` | 兼容版 x64（Win7/8/8.1） | Blink (Chromium) | ~98 MB | Electron 22.3.27 64 位 |
+| `manifest.json` | — | — | <1 KB | 文件名 / 大小 / SHA-256 / platform / kernel / engineName / edition |
 
-说明：Firefox(Gecko) 已下线；WebView2 / x86 / Win7 变体保留源码但不再构建分发。Gitee 附件单文件限制 100MB，`win-x64-chromium.zip` 自动切成 `.part01/.part02` 两卷，安装向导与自动更新会下载分卷并拼接、校验 SHA-256。
+### 插件系统（内置插件商店）
 
-### 代码结构变更
+- 插件仓库：GitHub `WiseWang1013/go-explorer-plugins` + Gitee `WiseWang1013/go-explorer-plugins`（公开，纯静态文件直链）。
+- 仓库内容：`registry.json`（商店目录：id/名称/版本/描述/标签/图标/大小/SHA-256）、`dist/<id>-<version>.zip`（每个插件一个 zip：`plugin.json` + `main.js`）、`docs/PLUGIN-SPEC.md`（完整规范与 API）、`schema/plugin.schema.json`、`tools/pack.js`（零依赖打包/校验工具）、`plugins/template/`（新插件模板）、示例插件 `copy-link-md`（复制为 Markdown 链接）与 `page-dark`（网页深色模式）。
+- 主进程 `src/main/plugins.js`：下载源映射（Gitee raw / GitHub jsDelivr CDN → raw → github raw），目录 60s TTL 缓存；安装时下载 zip → 校验大小与 SHA-256 → 解压到 `<userData>/plugins/<id>/` → 规范化 `plugin.json`；支持卸载、启用/停用、插件设置（含联动回调）与页面 CSS 注入（`webContents.insertCSS`，dom-ready 自动重注）。`src/main/zip.js` 为无第三方依赖的 ZIP 读取/解压（store + deflate，防路径穿越）。
+- 渲染层 `src/renderer/app.js`：设置 → 插件页集成商店（搜索、下载源下拉：自动 / Gitee / GitHub、刷新、卡片列表带「安装 / 已安装 / 更新」）与已安装列表（启用开关、卸载、按 `plugin.json` 的 `settings` schema 自动生成设置控件）；插件入口 `main.js` 以 `new Function('api', code)` 注入 `api`：`plugin`、`settings(get/set/onChange)`、`toolbar.addButton`（工具栏按钮）、`tabs`、`clipboard`、`notify`、`styles.setPageCSS`。示例插件装的工具栏按钮会显示在地址栏右侧 `#plugin-buttons` 区域。
+- 插件设置持久化在 `<userData>/plugins-state.json`，版本变化后商店卡片出现「更新」。
 
-- `src/main/variant.js`：读取 `resources/variant.json`（打包时写入 `kernel/arch/platform/version`），内核仅 `chromium` / `webview2`。
-- `src/main/index.js`：打包版把 `userData` 指向安装目录 `data/`（便携化，不写 C 盘用户目录）；`kernel:info` 供设置 → 关于页显示当前版本内嵌内核（图标 + 引擎信息）。移除了 Firefox 外壳跳转逻辑与外部引擎列表。
-- `src/main/updater.js`：**自动更新**。启动 6 秒后自动检查 Gitee / GitHub 最新 Release 的 `manifest.json`（Node `https` 直连，不经过系统代理，带连接/卡死/龟速保护），按语义化版本比较；发现新版本时自动选择当前变体（`manifest.packages["<platform>-<kernel>"]`）对应的安装包，Gitee 大包按分卷下载拼接，校验 SHA-256 → `7za.exe` 解压到 `<安装目录父级>/.goexplorer-update-<版本>/stage` → 启动独立助手进程（应用自身以 Node 模式运行，不依赖 PowerShell）等待退出后用 `robocopy /MIR /XD data` 覆盖程序文件（保留 `data/` 用户数据）并重新启动，随后清理临时目录。诊断日志写到 `data/update.log`（助手写到 `data/update-apply.log`）。设置 → 关于 → 软件更新可查看状态/手动检查（IPC：`update:check` / `update:state` / 事件 `update:state`）。测试开关：`GOEXPLORER_NO_UPDATE=1` 关闭自动检查，`GOEXPLORER_DEMO=1` 演示模式不检查。
-- `src/main/download-service.js`：Go 下载服务从 `resources/bin/goexplorer-download.exe` 解析；打包版启动时探测空闲端口（首选 Chromium x64 18765 / x86 18766，被占用则顺延重试），每个实例独占自己的服务进程，多版本同时运行互不干扰；本地 HTTP 请求用 Node 原生 `http` 模块实现（兼容 Electron 22 的 Node 16，无全局 `fetch`）。
-- `src/renderer/`：设置页移除「渲染引擎」，改为在「关于」内展示「内嵌内核」卡片与「软件更新」卡片。
-- `src/webview2/GoExplorer.WebView2/`：WebView2 原生外壳（C# WinForms，`net48` + `Microsoft.Web.WebView2 1.0.4314.35`），WebView2 数据放程序目录 `data/webview2/EBWebView`（便携）。
-- `scripts/build-variants.js`：生成 `manifest.json` 中登记的变体 zip（当前仅 `win-x64-chromium`；经 electron-builder `dir` 构建后 7za 压缩，附带 `7za.exe` 供自动更新解压；manifest 会剔除已下线变体）。
-- `scripts/build-setup.js`：复制 manifest / 图标 / 7za 并打包统一安装向导到 `dist-packages/`。
-- `scripts/test-variants.js`：全变体端到端自测（真实走安装向导的下载 → 校验 → 解压 → 启动冒烟 → 卸载）。
-- `scripts/test-coexist.js`：多版本共存自测（同时安装多个变体并同时启动，校验独立 `data/` 与独立下载服务端口，卸载其一不影响其余）。
-- `scripts/test-update.js`：自动更新端到端自测（模拟旧版本客户端，验证自动检查 → 下载对应包 → 校验 → 覆盖 → 重启 → 保留 `data/`）。
-- `installer/`：统一安装向导（Electron portable）。
+### 原生安装向导（installer/native，.NET 4.0 WinForms）
 
-### 统一安装向导（全新设计）
-
-- **界面**：浅蓝灰底 + 白色圆角卡片 + 渐变蓝主色，三步式清晰布局 —— ① 选择系统（x64 / x86 32 位 / Win7 8 兼容，卡片带图标与适用系统说明）→ ② 选择内核（Chromium「推荐」/ WebView2「极致轻量」，显示预计大小；当前平台不支持的组合自动置灰并标注原因）→ ③ 安装位置与下载源（默认 `D:\Go Explorer\<内核 平台>`，可浏览修改；底部小提示说明只写入所选目录、多版本互不干扰）。底部固定显示"已选：内核 · 平台 · 大小"摘要与桌面快捷方式 / 开始菜单两个勾选项，右侧主按钮「下载并安装」。
-- **进度页**：下载 → 校验 → 解压 三段步骤条 + 大号百分比 + 进度条 + 已下载/总大小/实时速度，可取消。
-- **完成页**：绿色对勾动画、安装路径、可选立即启动、完成按钮。
-- **安装 / 卸载**：顶部胶囊切换。卸载页列出已安装版本（扫描默认根目录 + 历史记录），支持"选择安装目录…"；卸载时结束该目录所有进程 → 删除桌面与开始菜单快捷方式（开始菜单目录空了则一并移除）→ 删除注册表项 → 重试删除安装目录。
-- **下载源**：`installer/sources.js` 依次尝试 Gitee 主仓 → GitHub（均支持自定义下载源输入框）；Gitee 单附件 100MB 上限：大包自动切分 `.part01/.part02…`（92MB/卷），安装向导与自动更新均支持分卷下载拼接并做整体 SHA-256 校验。直连下载（`no-proxy-server`），单源 15 秒无数据或速度过低自动切换下一源。
-- **独立卸载入口**：安装目录内生成 `Uninstall Go Explorer.cmd`，并登记 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\GoExplorer-<variant>`，可在 Windows“已安装的应用”中卸载。
-- **自动化验证钩子**：`GOEXPLORER_SETUP_TEST="<variant>|<dir>"`、`GOEXPLORER_SETUP_UNINSTALL_TEST="<dir>"`、`GOEXPLORER_SETUP_SHOT="<png>"`、`GOEXPLORER_PKG_BASE="<url>"`、`GOEXPLORER_SETUP_DEMO_OUT` / `GOEXPLORER_SETUP_DEMO_DIR`（演示录制）。
+- **界面**：浅蓝渐变底 + 白色圆角卡片 + 蓝色主色。顶部应用图标、标题、版本胶囊、语言切换（中文/English）、最小化/关闭；胶囊标签页「安装 / 卸载」。
+- **安装页**：三张版本卡片（图标 + 标题 + 适用系统 + 安装包大小 + 选中标记）；下载源下拉（自动先 Gitee 后 GitHub / Gitee / GitHub）；安装位置文本框 + 浏览；桌面快捷方式 / 开始菜单勾选；底部提示与主按钮「下载并安装」（离线版显示「立即安装」与「离线安装包 · 无需联网」，下拉置灰）。
+- **进度页**：大号百分比、进度条、步骤条（下载 → 校验 → 解压）、详情行（已下载/总大小 · 实时速度 · 分卷 · 源）、取消安装；失败时显示原因与「重试 / 返回」。
+- **完成页**：绿色对勾徽标、安装路径、「立即启动 Go Explorer」勾选与「完成」。
+- **卸载页**：扫描已安装版本（默认根目录 + 子目录 + 历史记录 + 注册表）列出，点击「卸载」弹自绘确认框；卸载时结束占用进程 → 删除桌面/开始菜单快捷方式 → 删除注册表项 → 重试删除目录。
+- **下载逻辑（Core.cs）**：纯 `HttpWebRequest` 直连（无代理），单源连接/读取 15s 超时，15s 窗口平均速度 <12KB/s 自动切换下一源；Gitee 超过 100MB 的包按 92MB 分卷（`file.partNN`）依次下载拼接并校验分片大小；整体校验 SHA-256；解压用内嵌的 7za（ia32，兼容 32/64 位系统），可取消；下载缓存放在安装目录父级 `.goexplorer-cache`，成功后清理。
+- **离线安装包**：在联网版向导 exe 尾部追加 zip 与 80 字节 Footer（64 字节 variant + int64LE zip 长度 + magic `GOEXOFF1`），安装时直接从自身读取 zip；安装目录里的卸载副本只复制向导本体（剥离内嵌 zip），不浪费空间。
+- **卸载入口**：安装目录生成 `Uninstall Go Explorer.cmd` 与隐藏的 `.goexplorer-setup.exe`（约 0.9MB），并登记 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\GoExplorer-<variant>`；从安装目录内调用卸载时会先把自身复制到 `%TEMP%` 再执行，避免自锁导致目录删不掉。
+- **命令行**：`GoExplorerSetup.exe /uninstall "<dir>"`、`/install <variant> "<dir>" [source] [--no-shortcuts]`、`/variant`、`/dir`、`/source`、`/lang en|zh`。
+- **自动化验证钩子**：`GOEXPLORER_SETUP_AUTO=install|uninstall|pages|error`、`GOEXPLORER_SETUP_SHOT_DIR`（分阶段截图 01-install / 02-progress / 02b-extract / 03-done / 02-error 等）、`GOEXPLORER_SETUP_UNINSTALL_DIR`、`GOEXPLORER_PKG_BASE`（本地源，如 `http://127.0.0.1:8902`）、`GOEXPLORER_SETUP_SOURCE`、`GOEXPLORER_SETUP_LANG`。
+- **构建**：`node scripts/build-setup.js` 编译 native 并生成联网版与三个离线版（自动校验大小）；`scripts/upload-release.js` 负责上传两端 Release（Gitee 超 100MB 自动分卷；离线版仅在 GitHub 提供完整文件，Gitee 只传可直装的离线 x86 与联网版向导）。
 
 ### 下载源与仓库
 
-- GitHub：https://github.com/WiseWang1013/GoExplorer （Release `v1.0.0-beta.1`）
-- Gitee：https://gitee.com/WiseWang1013/go-explorer （发行版 `v1.0.0-beta.1`，含分卷附件）
-- 安装向导与自动更新的默认下载源顺序：Gitee 主仓 → GitHub。
+- 主程序 GitHub：https://github.com/WiseWang1013/GoExplorer （Release `v1.0.0-beta.1`）
+- 主程序 Gitee：https://gitee.com/WiseWang1013/go-explorer （发行版 `v1.0.0-beta.1`）
+- 插件仓库 GitHub：https://github.com/WiseWang1013/go-explorer-plugins
+- 插件仓库 Gitee：https://gitee.com/WiseWang1013/go-explorer-plugins
+- 插件商店源顺序：Gitee raw → GitHub jsDelivr CDN → GitHub raw → github.com/raw；安装向导与自动更新默认源顺序：Gitee → GitHub。
 
 ### 1.0.0-beta.1 验证记录
 
-- 构建：当前仅产出 `win-x64-chromium` 一个变体 zip（~154 MB）+ `manifest.json` + 安装向导（~93 MB），合计约 250 MB；x86 / Win7 / WebView2 / Firefox 版本均已下线并从本地与线上 Release 清理。
-- 安装向导端到端测试（`scripts/test-variants.js` 单变体 + 本地源走真实下载/校验/解压）：安装成功、启动冒烟 Go 下载服务 `/api/health` 正常、运行中卸载目录清除干净。
-- 自动更新测试（`scripts/test-update.js win-x64-chromium 1.0.0-alpha.0`）：旧版本客户端启动 6 秒后自动检查 → 从 Gitee 下载分卷拼接（SHA-256 校验）→ 解压到临时目录 → 独立助手进程（应用自身以 Node 模式运行，不依赖 PowerShell）robocopy 覆盖并重启 → 版本号 v1.0.0-alpha.0 → v1.0.0-beta.1，`data/` 用户数据保留，测试通过。
-- Gitee 分卷下载：真实从 Gitee 分卷下载拼接 + SHA-256 校验与线上清单一致。
-- 清理：Firefox / WebView2 / x86 / Win7 相关安装包、运行时、快捷方式与线上附件均已清除。
+- 变体构建：`node scripts/build-variants.js` 一次产出 `win-x64-chromium`（155MB）、`win-x86-chromium`（92MB）、`win7x64-chromium`（98MB）三个 zip 与 `manifest.json`；旧变体与 `build-out` 自动清理。
+- 插件端到端（UI 自动化）：设置 → 插件从 Gitee 拉取目录（2 个插件）→ 安装 `copy-link-md` 与 `page-dark` → 工具栏出现两个插件按钮 → 点按钮复制 HTML 链接到剪贴板 → 修改插件设置（格式 / 深色强度）即时生效 → 深色模式注入页面（`filter: invert(0.9) hue-rotate(180deg)`、背景 `#111`）→ 停用/启用/卸载正常。
+- 插件打包：`node tools/pack.js` 生成 2 个 zip + `registry.json`，`--check` 校验通过；仓库已推送 GitHub / Gitee 并设为公开。
+- 原生向导界面截图：安装页（中文 / 英文 / 离线版）、进度页、解压页、完成页、卸载列表页、卸载完成页均渲染正常。
+- 向导端到端（本地源 127.0.0.1:8902）：`/variant win-x86-chromium /dir ...` 在线下载 → SHA-256 校验 → 解压 → 桌面/开始菜单快捷方式 → 安装记录 → 启动卸载清理（目录、快捷方式、开始菜单目录均删除）。
+- 离线包端到端：`Offline-x86.exe` 不设任何网络源，直接「离线包直装」完成安装；安装目录内 `.goexplorer-setup.exe` 仅 0.9MB（已剥离内嵌 zip）；通过安装目录里的 `.goexplorer-setup.exe /uninstall` 完成自卸载。
+- 打包版冒烟：已安装的 x86 版启动 → 设置 → 插件从 Gitee 拉取 2 个插件卡片 → 运行时插件列表与工具栏区域正常。

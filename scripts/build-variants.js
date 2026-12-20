@@ -1,17 +1,14 @@
 /**
- * 多架构 / 多内核变体构建脚本
+ * Chromium 三变体构建脚本
  *
  * 产出（dist-packages/）：
- *   GoExplorer-<version>-win-x64-chromium.zip
- *   GoExplorer-<version>-win-x64-webview2.zip
- *   GoExplorer-<version>-win-x86-chromium.zip
- *   GoExplorer-<version>-win-x86-webview2.zip
- *   GoExplorer-<version>-win7x64-chromium.zip
- *   manifest.json （供统一安装向导在线下载）
+ *   GoExplorer-<version>-win-x64-chromium.zip    标准版 x64（Electron 45 / Win10-11 64 位）
+ *   GoExplorer-<version>-win-x86-chromium.zip    轻量版 x86（Electron 22 ia32 / Win7-11 32 位）
+ *   GoExplorer-<version>-win7x64-chromium.zip    兼容版 x64（Electron 22 x64 / Win7-8.1 64 位）
+ *   manifest.json （供安装向导 / 自动更新使用）
  *
- * （Firefox 内核版本已下线，不再构建）
- *
- * 所有缓存/临时文件都放项目目录内（build-cache / build-out / dist-packages），不写 C 盘。
+ * 所有内核均为 Chromium（Electron 内嵌 Blink），不再构建 Firefox / WebView2。
+ * 缓存/临时文件全部放项目目录内（build-cache），构建完自动清理 build-out 与临时文件，不占多余空间。
  */
 const fs = require('fs');
 const path = require('path');
@@ -25,14 +22,13 @@ const OUT = path.join(ROOT, 'build-out');
 const DIST = path.join(ROOT, 'dist-packages');
 const Z7 = path.join(ROOT, 'node_modules', '7zip-bin', 'win', 'x64', '7za.exe');
 
-const KERNEL_NAME = {
-  chromium: 'Blink (Chromium)',
-  webview2: 'Edge WebView2',
-};
+const KERNEL_NAME = { chromium: 'Blink (Chromium)' };
 
-// 当前只发布与构建 Chromium 内核的 x64 版本（x86 / Win7 / WebView2 等变体已下线，不再构建与上传）
+// 三种类型：标准版 x64 / 轻量版 x86 / 兼容版 x64（老系统 Win7–8.1）
 const VARIANTS = [
-  { id: 'win-x64-chromium', platform: 'win-x64', kernel: 'chromium', electron: '45.8.2', arch: 'x64' },
+  { id: 'win-x64-chromium', platform: 'win-x64', kernel: 'chromium', electron: '45.8.2', arch: 'x64', edition: 'standard' },
+  { id: 'win-x86-chromium', platform: 'win-x86', kernel: 'chromium', electron: '22.3.27', arch: 'ia32', edition: 'lite', go: 'bin/goexplorer-download-x86.exe' },
+  { id: 'win7x64-chromium', platform: 'win7x64', kernel: 'chromium', electron: '22.3.27', arch: 'x64', edition: 'compat' },
 ];
 
 function loadEnv() {
@@ -61,13 +57,12 @@ function run(cmd, args, opts = {}) {
   if (r.status !== 0) throw new Error(`命令失败 (${r.status}): ${cmd} ${args.join(' ')}`);
 }
 
-/** 旧产物目录不直接批量删除，挪到 build-cache/stale/ 留档（避免误删且可追溯） */
-function retireOld(dir) {
+/** 直接删除旧产物目录（不保留 stale 副本，避免磁盘被历次构建撑爆） */
+function cleanDir(dir) {
   if (!fs.existsSync(dir)) return;
-  const staleRoot = path.join(CACHE, 'stale');
-  fs.mkdirSync(staleRoot, { recursive: true });
-  const dest = path.join(staleRoot, `${path.basename(dir)}-${Date.now()}`);
-  try { fs.renameSync(dir, dest); } catch (_) { /* 跨卷等情况忽略，后续覆盖即可 */ }
+  try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch (_) {
+    try { spawnSync('cmd.exe', ['/c', 'rd', '/s', '/q', dir.replace(/\//g, '\\')], { windowsHide: true }); } catch (_) {}
+  }
 }
 
 async function zipDir(srcDir, zipPath) {
@@ -82,8 +77,9 @@ function writeVariantJson(v) {
     kernel: v.kernel,
     flavor: v.kernel,
     engineName: KERNEL_NAME[v.kernel],
-    arch: v.arch || (v.native === 'webview2' ? (v.id.includes('x86') ? 'ia32' : 'x64') : 'x64'),
+    arch: v.arch || 'x64',
     platform: v.platform,
+    edition: v.edition,
     version: VERSION,
   }, null, 2) + '\n');
   return dir;
@@ -93,7 +89,7 @@ async function buildElectronVariant(v) {
   const { build, Platform, Arch } = require('electron-builder');
   const vdir = writeVariantJson(v);
   const outDir = path.join(OUT, v.id);
-  retireOld(outDir);
+  cleanDir(outDir);
   const extraResources = [
     { from: path.join(vdir, 'variant.json'), to: 'variant.json' },
     { from: path.join(ROOT, v.go || 'bin/goexplorer-download.exe'), to: 'bin/goexplorer-download.exe' },
@@ -108,13 +104,13 @@ async function buildElectronVariant(v) {
     npmRebuild: false,
     compression: 'normal',
     directories: { output: outDir, buildResources: path.join(ROOT, 'assets') },
-    files: ['src/**/*', 'assets/**/*', '!src/webview2/**'],
+    files: ['src/**/*', 'assets/**/*'],
     extraResources,
     electronVersion: v.electron,
     electronDownload: { mirror: 'https://npmmirror.com/mirrors/electron/' },
     win: { icon: path.join(ROOT, 'assets', 'app.ico'), target: [{ target: 'dir', arch: [v.arch] }] },
   };
-  console.log(`\n===== 构建 ${v.id}（Electron ${v.electron} / ${v.arch} / ${v.kernel}）=====`);
+  console.log(`\n===== 构建 ${v.id}（Electron ${v.electron} / ${v.arch} / Chromium 内核 / ${v.edition}）=====`);
   await build({
     targets: Platform.WINDOWS.createTarget('dir', v.arch === 'ia32' ? Arch.ia32 : Arch.x64),
     config,
@@ -124,29 +120,6 @@ async function buildElectronVariant(v) {
   if (!fs.existsSync(unpacked)) throw new Error('未找到解包目录: ' + unpacked);
   const zipName = `GoExplorer-${VERSION}-${v.id}.zip`;
   await zipDir(unpacked, path.join(DIST, zipName));
-  return zipName;
-}
-
-async function buildWebview2Variant(v) {
-  const plat = v.id.includes('x86') ? 'x86' : 'x64';
-  const projDir = path.join(ROOT, 'src', 'webview2', 'GoExplorer.WebView2');
-  console.log(`\n===== 构建 ${v.id}（.NET WinForms + WebView2 / ${plat}）=====`);
-  run('dotnet', ['build', '-c', 'Release', `-p:Platform=${plat}`, '--nologo'], {
-    cwd: projDir,
-    env: loadEnv(),
-  });
-  const binDir = path.join(projDir, 'bin', plat, 'Release', 'net48');
-  const stage = path.join(OUT, v.id, 'app');
-  retireOld(path.join(OUT, v.id));
-  fs.mkdirSync(stage, { recursive: true });
-  const keep = ['Go Explorer.exe', 'Go Explorer.exe.config', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll'];
-  for (const f of keep) {
-    const src = path.join(binDir, f);
-    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(stage, f));
-    else console.log('  [跳过缺失]', f);
-  }
-  const zipName = `GoExplorer-${VERSION}-${v.id}.zip`;
-  await zipDir(stage, path.join(DIST, zipName));
   return zipName;
 }
 
@@ -160,15 +133,13 @@ async function main() {
   const targets = only.length ? VARIANTS.filter((v) => only.includes(v.id)) : VARIANTS;
   const manifestFile = path.join(CACHE, 'manifest-partial.json');
   const manifest = fs.existsSync(manifestFile) ? JSON.parse(fs.readFileSync(manifestFile, 'utf8')) : { version: VERSION, packages: {} };
-  // 只保留当前仍存在的变体（已下线的 Firefox 等旧条目自动剔除）
+  // 只保留当前仍存在的变体（旧条目自动剔除）
   const validIds = new Set(VARIANTS.map((v) => v.id));
   manifest.packages = manifest.packages || {};
   for (const k of Object.keys(manifest.packages)) if (!validIds.has(k)) delete manifest.packages[k];
 
   for (const v of targets) {
-    let zipName;
-    if (v.native === 'webview2') zipName = await buildWebview2Variant(v);
-    else zipName = await buildElectronVariant(v);
+    const zipName = await buildElectronVariant(v);
     const zipPath = path.join(DIST, zipName);
     const size = fs.statSync(zipPath).size;
     manifest.packages[v.id] = {
@@ -178,11 +149,21 @@ async function main() {
       platform: v.platform,
       kernel: v.kernel,
       engineName: KERNEL_NAME[v.kernel],
+      edition: v.edition,
     };
     manifest.version = VERSION;
     fs.writeFileSync(path.join(DIST, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
     console.log(`  ✓ ${zipName}  ${(size / 1048576).toFixed(1)} MB`);
+    // 默认构建完即删中间目录（保留 x64 的 build-out 可用 GOEXPLORER_KEEP_OUT=1 关闭）
+    if (!process.env.GOEXPLORER_KEEP_OUT) cleanDir(path.join(OUT, v.id));
+  }
+  // 清掉 dist-packages 里不再属于当前清单的旧包
+  const keepFiles = new Set(Object.values(manifest.packages).map((p) => p.file));
+  for (const f of fs.readdirSync(DIST)) {
+    if (/\.zip$/i.test(f) && !keepFiles.has(f)) {
+      try { fs.unlinkSync(path.join(DIST, f)); console.log('  - 清理旧包 ' + f); } catch (_) {}
+    }
   }
   console.log('\n全部完成。manifest.json 已更新。');
 }
