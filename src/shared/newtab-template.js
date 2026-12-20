@@ -191,6 +191,13 @@ function buildNewTabHTML(options) {
       if (!q) return;
       // 彩蛋口令：在当前页直接打开内嵌小游戏
       if (/^goexplore>_<game$/i.test(q)) { if (api.openGame) api.openGame(); return; }
+      // 优先交给主进程导航：实时读取当前默认搜索引擎，与地址栏完全一致。
+      // 这样用户在设置里改了引擎后，新标签页搜索框也能立刻用新引擎，而不是固化在 data URL 里的旧引擎。
+      if (api.go) {
+        api.go(q);
+        return;
+      }
+      // 回退：旧版 preload 无 go 桥接时，本地实时拉取配置再拼 URL（仍不使用固化的 engineTemplate）
       var target = q;
       if (!/^https?:\\/\\//i.test(q)) {
         target = /^[^\\s]+\\.[^\\s]+$/.test(q)
