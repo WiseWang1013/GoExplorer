@@ -81,3 +81,11 @@
 - **原生安装向导**：`installer/native`（.NET 4.0 WinForms，约 0.9MB，XP–11 通用，无需管理员），Core.cs / Ui.cs / MainForm.cs / Program.cs；安装 + 卸载 + 进度 + 完成页，支持下载源下拉、离线内嵌、自卸载（临时副本）、命令行 `/install`、`/uninstall`、自动化测试钩子。
 - **安装包**：`scripts/build-setup.js` 重写，产出 `GoExplorer-Setup-1.0.0-beta.1.exe`（联网版 0.9MB）与 `-Offline-x64.exe`（155.7MB）/ `-Offline-x86.exe`（93.0MB）/ `-Offline-Win7x64.exe`（98.4MB）。
 - **验证**：向导中英文/离线界面截图、本地源在线安装→卸载、离线包安装→自卸载、打包版启动→插件商店拉取 Gitee 目录 2 个插件，均通过。
+
+### 2026-12-20 发布与清理结果
+
+- **线上 GitHub**（`v1.0.0-beta.1`，8 个附件，全部 uploaded）：3 个变体 zip、联网版 Setup（0.9MB）、3 个离线版 Setup（x64 155.7MB / x86 93.0MB / Win7x64 98.4MB）、manifest.json（线上与本地 sha256 一致）。
+- **线上 Gitee**（`v1.0.0-beta.1`，8 个附件）：x64 zip 分卷 `.part01/.part02`、x86 zip（整包 92.2MB）、Win7x64 zip 分卷 `.part01/.part02`、联网版 Setup、Offline-x86（93.0MB）、manifest.json（线上与本地一致）。Gitee 不提供超 100MB 的 x64/Win7x64 离线 exe（改为在 GitHub 提供完整文件）。
+- **桌面**：`D:/GoExplorer-Setup-1.0.0-beta.1.exe`（新原生联网版 0.9MB，替换旧 97MB Electron 向导）、`D:/GoExplorer-Setup-1.0.0-beta.1-Offline-x64.exe`（155.7MB）。
+- **主机清理**：`dist-packages/` 只保留 x64 三件套（x64 zip、联网 Setup、Offline-x64）+ manifest.json；已删 x86 / Win7x64 的 zip 与离线 exe、旧 `dist/`、旧 `installer/dist/`、旧测试缓存；`build-cache/` 清空（D 盘可用 ≈ 87GB）。
+- **代码**：主仓提交 `a514cf4` 已推送 GitHub 与 Gitee；插件仓库 `WiseWang1013/go-explorer-plugins` 已推送 GitHub 与 Gitee 并公开。
