@@ -44,6 +44,19 @@ type DownloadView struct {
 	CompletedAt *time.Time     `json:"completedAt,omitempty"`
 }
 
+// HistoryEntry 下载历史记录（持久化到 .goexplorer/history.json，可在下载记录里删除）
+type HistoryEntry struct {
+	ID          string         `json:"id"`
+	URL         string         `json:"url"`
+	Filename    string         `json:"filename"`
+	SavePath    string         `json:"savePath"`
+	TotalSize   int64          `json:"totalSize"`
+	Status      DownloadStatus `json:"status"`
+	Error       string         `json:"error,omitempty"`
+	CreatedAt   time.Time      `json:"createdAt"`
+	CompletedAt time.Time      `json:"completedAt"`
+}
+
 // Download 内部任务结构（含锁与运行时字段，永不直接序列化）
 type Download struct {
 	ID          string

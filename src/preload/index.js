@@ -4,7 +4,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const send = (ch, payload) => ipcRenderer.send(ch, payload);
-const call = (ch, payload) => ipcRenderer.invoke(ch, payload);
+const call = (ch, ...args) => ipcRenderer.invoke(ch, ...args);
 const listen = (ch, cb) => ipcRenderer.on(ch, (_e, value) => cb(value));
 
 contextBridge.exposeInMainWorld('goExplorer', {
@@ -79,4 +79,40 @@ contextBridge.exposeInMainWorld('goExplorer', {
   // 系统
   openExternal: (url) => send('shell:open-external', url),
   chooseDir: () => call('dialog:choose-dir'),
+
+  // 缩放 / 全屏 / 遮罩复位
+  getZoom: () => call('zoom:get'),
+  setZoom: (action) => send('zoom:set', action),
+  toggleFullscreen: () => send('window:toggle-fullscreen'),
+  getWindowState: () => call('window:state'),
+  onZoom: (cb) => listen('ui:zoom', cb),
+  onFullscreen: (cb) => listen('ui:fullscreen', cb),
+  onOverlayReset: (cb) => listen('ui:overlay-reset', cb),
+
+  // 收藏夹
+  listBookmarks: (query) => call('bookmarks:list', query),
+  addBookmark: (url, title) => call('bookmarks:add', url, title),
+  removeBookmark: (id) => call('bookmarks:remove', id),
+  updateBookmark: (id, patch) => call('bookmarks:update', id, patch),
+  clearBookmarks: () => call('bookmarks:clear'),
+  currentBookmark: () => call('bookmarks:current'),
+  onBookmarksChanged: (cb) => listen('bookmarks:changed', cb),
+
+  // 历史记录
+  listHistory: (query, limit) => call('history:list', query, limit),
+  removeHistory: (id) => call('history:remove', id),
+  clearHistory: () => call('history:clear'),
+  onHistoryChanged: (cb) => listen('history:changed', cb),
+
+  // 下载记录
+  listDownloadHistory: () => call('download:history'),
+  removeDownloadHistory: (id) => call('download:history-remove', id),
+  clearDownloadHistory: (beforeMs) => call('download:history-clear', beforeMs || 0),
+
+  // 清除浏览数据（含确认框，由主进程弹原生对话框）
+  clearBrowsingData: (opts) => call('privacy:clear', opts),
+  privacyStats: () => call('privacy:stats'),
+
+  // 内置小游戏
+  openGame: () => send('game:open'),
 });

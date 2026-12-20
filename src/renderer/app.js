@@ -14,6 +14,9 @@ let config = {};
 let localeDict = {};
 let downloadTimer = null;
 let overlayOn = false;
+let currentBookmarked = false;
+let currentZoom = 1;
+let currentFullscreen = false;
 
 function warn(...args) { try { console.warn('[UI]', ...args); } catch (_) {} }
 
@@ -77,9 +80,17 @@ function init() {
   }); } catch (e) { warn('onTabs 失败', e.message); }
   try { api.onNav((state) => { if (state) updateNav(state); }); } catch (e) { warn('onNav 失败', e.message); }
   try { api.onDownloadChanged(() => {
-    if (!isHidden('#download-panel')) refreshDownloads();
+    if (!isHidden('#download-panel')) { refreshDownloads(); refreshDownloadHistory(); }
     const dot = $('#download-dot'); if (dot) dot.classList.remove('hidden');
   }); } catch (e) { warn('onDownloadChanged 失败', e.message); }
+  try { api.onZoom((state) => { if (state) applyZoomState(state); }); } catch (e) { warn('onZoom 失败', e.message); }
+  try { api.onFullscreen((state) => { if (state) applyFullscreenState(state); }); } catch (e) { warn('onFullscreen 失败', e.message); }
+  try { api.onOverlayReset(() => { syncOverlayReset(); }); } catch (e) { warn('onOverlayReset 失败', e.message); }
+  try { api.onBookmarksChanged(() => { refreshBookmarksUI(); }); } catch (e) { warn('onBookmarksChanged 失败', e.message); }
+  try { api.onHistoryChanged(() => {
+    if (isSectionActive('history')) loadHistoryList();
+    if (isSectionActive('privacy')) refreshPrivacyStats();
+  }); } catch (e) { warn('onHistoryChanged 失败', e.message); }
   try { api.onSaveAsk((info) => {
     openDownloadPanel();
     showSaveAsk(info && info.filename);
@@ -175,6 +186,101 @@ function updateNav(state) {
     ? '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>'
     : '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2.34 5.66M20 4v7h-7"/></svg>';
   reloadBtn.onclick = state.loading ? () => api.stop() : () => api.reload();
+  updateStar(state.bookmarked, state.url);
+  if (typeof state.zoom === 'number') {
+    applyZoomState({ zoom: state.zoom, percent: Math.round(state.zoom * 100), fullscreen: state.fullscreen });
+  }
+  if (typeof state.fullscreen === 'boolean') applyFullscreenState({ fullscreen: state.fullscreen });
+}
+
+function updateStar(bookmarked, url) {
+  const star = $('#btn-star');
+  if (!star) return;
+  let on = !!bookmarked;
+  // 导航事件缺失 marked 字段时，按本地缓存兜底
+  if (on === false && url && currentBookmarked && star.dataset.url === url) on = true;
+  currentBookmarked = on;
+  const httpUrl = /^https?:/i.test(url || '');
+  if (url) star.dataset.url = url;
+  star.disabled = !httpUrl;
+  star.classList.toggle('on', on && httpUrl);
+  star.title = on ? t('menu.context.removeBookmark') : t('menu.context.addBookmark');
+}
+
+function applyZoomState(state) {
+  const z = state && typeof state.zoom === 'number' ? state.zoom : 1;
+  currentZoom = z;
+  const badge = $('#zoom-badge');
+  if (!badge) return;
+  const pct = Math.round(z * 100);
+  if (Math.abs(z - 1) < 0.001) {
+    badge.classList.add('hidden');
+  } else {
+    badge.classList.remove('hidden');
+    badge.textContent = `${pct}%`;
+  }
+  badge.title = t('zoom.reset', pct);
+}
+
+function applyFullscreenState(state) {
+  currentFullscreen = !!(state && state.fullscreen);
+  const btn = $('#btn-fullscreen');
+  if (btn) btn.classList.toggle('on', currentFullscreen);
+}
+
+async function onStarClick() {
+  let cur = null;
+  try { cur = await api.currentBookmark(); } catch (e) { warn('currentBookmark', e.message); }
+  if (!cur || !/^https?:/i.test(cur.url || '')) { showToast(t('bookmarks.empty')); return; }
+  if (cur.bookmarked) {
+    try {
+      const list = await api.listBookmarks();
+      const hit = (list || []).find((x) => x.url === cur.url);
+      if (hit) await api.removeBookmark(hit.id);
+      currentBookmarked = false;
+      updateStar(false, cur.url);
+      showToast(t('bookmarks.removed'));
+      refreshBookmarksUI();
+    } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
+  } else {
+    try {
+      const r = await api.addBookmark(cur.url, cur.title || cur.url);
+      if (r && r.ok) {
+        currentBookmarked = true;
+        updateStar(true, cur.url);
+        showToast(t('bookmarks.added'));
+        refreshBookmarksUI();
+      } else if (r && r.error) showToast(r.error);
+    } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
+  }
+}
+
+function isSectionActive(name) {
+  const sec = document.querySelector(`.sp-section[data-section="${name}"]`);
+  return !!(sec && sec.classList.contains('active')) && !isHidden('#settings-panel');
+}
+
+// 主进程复位遮罩（切换/新建标签时）：同步隐藏所有面板
+function syncOverlayReset() {
+  overlayOn = false;
+  const ids = ['#settings-overlay', '#settings-panel', '#download-panel', '#bookmarks-panel'];
+  ids.forEach((sel) => { const el = $(sel); if (el) el.classList.add('hidden'); });
+  hideSaveAsk();
+  clearInterval(downloadTimer);
+  downloadTimer = null;
+}
+
+// 时间显示：今天 HH:MM / 昨天 HH:MM / YYYY-MM-DD HH:MM
+function fmtTime(ts) {
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return '';
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (ts >= day0) return `${t('history.today') || '今天'} ${hm}`;
+  if (ts >= day0 - 86400000) return `${t('history.yesterday') || '昨天'} ${hm}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
 }
 
 // ---------- 搜索引擎 ----------
@@ -213,6 +319,274 @@ function renderSearchEngines() {
       renderEngineSelect();
     });
   });
+}
+
+// ==================== 收藏夹 ====================
+const STAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>';
+const TRASH_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>';
+const CLOCK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+
+function closeBookmarksPanel() {
+  const panel = $('#bookmarks-panel');
+  if (panel) panel.classList.add('hidden');
+  if (isHidden('#settings-panel') && isHidden('#download-panel')) setOverlay(false);
+}
+
+function openBookmarksPanel() {
+  closeSettings();
+  closeDownloadPanel();
+  const panel = $('#bookmarks-panel');
+  if (!panel) return;
+  panel.classList.remove('hidden');
+  setOverlay(true);
+  renderBookmarksPanel();
+}
+
+function toggleBookmarksPanel() {
+  if (!isHidden('#bookmarks-panel')) { closeBookmarksPanel(); return; }
+  openBookmarksPanel();
+}
+
+async function renderBookmarksPanel() {
+  const box = $('#bookmarks-list');
+  if (!box) return;
+  const q = ($('#bm-panel-search') && $('#bm-panel-search').value.trim()) || '';
+  let list = [];
+  try { list = await api.listBookmarks(q); } catch (e) { warn('listBookmarks', e.message); list = []; }
+  const countEl = $('#bookmarks-count');
+  if (countEl) countEl.textContent = t('bookmarks.count', (list || []).length);
+  if (!list || !list.length) {
+    box.innerHTML = `<div class="bm-empty">${escapeHtml(t('bookmarks.empty'))}</div>`;
+    return;
+  }
+  box.innerHTML = list.map((b) => {
+    const initial = (b.title || b.url || '?').trim().slice(0, 1).toUpperCase() || '?';
+    return `<div class="bm-item" data-id="${escapeHtml(b.id)}" data-url="${escapeHtml(b.url)}" title="${escapeHtml(b.url)}">
+      <span class="bm-fav">${escapeHtml(initial)}</span>
+      <div class="bm-info">
+        <div class="bm-title">${escapeHtml(b.title || b.url)}</div>
+        <div class="bm-url">${escapeHtml(b.url)}</div>
+      </div>
+      <button class="bm-del" data-bm-del="${escapeHtml(b.id)}" title="${escapeHtml(t('bookmarks.remove'))}">${TRASH_SVG}</button>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('.bm-item').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-bm-del]')) return;
+      const url = el.dataset.url;
+      closeBookmarksPanel();
+      if (url) api.go(url);
+    });
+  });
+  box.querySelectorAll('[data-bm-del]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        await api.removeBookmark(btn.dataset.bmDel);
+        showToast(t('bookmarks.removed'));
+        refreshBookmarksUI();
+      } catch (err) { showToast(t('download.failed') + ': ' + err.message); }
+    });
+  });
+}
+
+async function clearAllBookmarks() {
+  if (!confirm(t('bookmarks.clearConfirm'))) return;
+  try {
+    await api.clearBookmarks();
+    showToast(t('bookmarks.removed') || '');
+    refreshBookmarksUI();
+  } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
+}
+
+function refreshBookmarksUI() {
+  if (!isHidden('#bookmarks-panel')) renderBookmarksPanel();
+  if (isSectionActive('bookmarks')) loadBookmarkManager();
+  if (isSectionActive('privacy')) refreshPrivacyStats();
+}
+
+async function refreshStar() {
+  try {
+    const cur = await api.currentBookmark();
+    if (cur) updateStar(cur.bookmarked, cur.url);
+  } catch (e) { /* ignore */ }
+}
+
+// ---------- 设置：收藏夹管理 ----------
+async function loadBookmarkManager() {
+  const box = $('#bmgr-list');
+  if (!box) return;
+  const q = ($('#bmgr-search') && $('#bmgr-search').value.trim()) || '';
+  let list = [];
+  try { list = await api.listBookmarks(q); } catch (e) { warn('bookmarks manager', e.message); list = []; }
+  const countEl = $('#bmgr-count');
+  if (countEl) countEl.textContent = t('bookmarks.count', (list || []).length);
+  if (!list || !list.length) {
+    box.innerHTML = `<div class="rec-empty">${escapeHtml(t('bookmarks.empty'))}</div>`;
+    return;
+  }
+  box.innerHTML = list.map((b) => {
+    const initial = (b.title || b.url || '?').trim().slice(0, 1).toUpperCase() || '?';
+    return `<div class="rec-item" data-id="${escapeHtml(b.id)}">
+      <span class="rec-icon">${escapeHtml(initial)}</span>
+      <div class="rec-main" data-bm-open="${escapeHtml(b.id)}" data-url="${escapeHtml(b.url)}" title="${escapeHtml(b.url)}">
+        <div class="rec-title">${escapeHtml(b.title || b.url)}</div>
+        <div class="rec-url">${escapeHtml(b.url)}</div>
+      </div>
+      <button class="rec-del" data-bm-del="${escapeHtml(b.id)}">${escapeHtml(t('history.remove'))}</button>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('[data-bm-open]').forEach((el) => {
+    el.addEventListener('click', () => { const url = el.dataset.url; if (url) { api.go(url); } });
+  });
+  box.querySelectorAll('[data-bm-del]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await api.removeBookmark(btn.dataset.bmDel);
+        showToast(t('bookmarks.removed'));
+        refreshBookmarksUI();
+      } catch (err) { showToast(t('download.failed') + ': ' + err.message); }
+    });
+  });
+}
+
+// ==================== 历史记录 ====================
+async function loadHistoryList() {
+  const box = $('#history-list');
+  if (!box) return;
+  const q = ($('#history-search') && $('#history-search').value.trim()) || '';
+  let list = [];
+  try { list = await api.listHistory(q, 500); } catch (e) { warn('history list', e.message); list = []; }
+  const countEl = $('#history-count');
+  if (countEl) countEl.textContent = t('history.count', (list || []).length);
+  if (!list || !list.length) {
+    box.innerHTML = `<div class="rec-empty">${escapeHtml(t('history.empty'))}</div>`;
+    return;
+  }
+  const now = new Date();
+  const day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const groupOf = (ts) => {
+    if (ts >= day0) return t('history.today');
+    if (ts >= day0 - 86400000) return t('history.yesterday');
+    return t('history.earlier');
+  };
+  const groups = {};
+  const order = [];
+  list.forEach((h) => {
+    const g = groupOf(new Date(h.visitedAt).getTime() || 0);
+    if (!groups[g]) { groups[g] = []; order.push(g); }
+    groups[g].push(h);
+  });
+  box.innerHTML = order.map((g) => `<div class="rec-group">${escapeHtml(g)}</div>` + groups[g].map((h) => `
+    <div class="rec-item">
+      <span class="rec-icon">${CLOCK_SVG}</span>
+      <div class="rec-main" data-hist-open="${escapeHtml(h.id)}" data-url="${escapeHtml(h.url)}" title="${escapeHtml(h.url)}">
+        <div class="rec-title">${escapeHtml(h.title || h.url)}</div>
+        <div class="rec-url">${escapeHtml(h.url)}</div>
+      </div>
+      <span class="rec-time">${escapeHtml(fmtTime(new Date(h.visitedAt).getTime() || 0).slice(-5))}</span>
+      <button class="rec-del" data-hist-del="${escapeHtml(h.id)}">${escapeHtml(t('history.remove'))}</button>
+    </div>`).join('')).join('');
+  box.querySelectorAll('[data-hist-open]').forEach((el) => {
+    el.addEventListener('click', () => { const url = el.dataset.url; if (url) api.go(url); });
+  });
+  box.querySelectorAll('[data-hist-del]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await api.removeHistory(btn.dataset.histDel);
+        showToast(t('history.removed'));
+        loadHistoryList();
+      } catch (err) { showToast(t('download.failed') + ': ' + err.message); }
+    });
+  });
+}
+
+// ==================== 下载记录 ====================
+async function refreshDownloadHistory() {
+  const box = $('#download-history-list');
+  if (!box) return;
+  let list = [];
+  try { list = await api.listDownloadHistory(); } catch (e) { list = []; }
+  if (!list || !list.length) {
+    box.innerHTML = `<div class="dl-empty">${escapeHtml(t('download.historyEmpty'))}</div>`;
+    return;
+  }
+  box.innerHTML = list.map((d) => {
+    const st = t('download.status.' + (d.status || 'completed')) || d.status || '';
+    const ts = d.completedAt || d.createdAt;
+    const meta = [st, fmtSize(d.totalSize), ts ? fmtTime(new Date(ts).getTime()) : ''].filter(Boolean).join(' · ');
+    return `<div class="dl-hist-item" data-id="${escapeHtml(d.id)}" title="${escapeHtml(d.savePath || d.url || '')}">
+      <div class="dl-hist-main">
+        <div class="dl-hist-name">${escapeHtml(d.filename || d.url || d.id)}</div>
+        <div class="dl-hist-meta">${escapeHtml(meta)}${d.savePath ? ' · ' + escapeHtml(t('download.savedTo')) + ' ' + escapeHtml(d.savePath) : ''}</div>
+      </div>
+      <div class="dl-hist-actions">
+        ${d.status === 'completed' && d.savePath ? `<button data-act="open" data-id="${escapeHtml(d.id)}">${escapeHtml(t('download.action.openFile'))}</button>` : ''}
+        <button data-act="del" data-id="${escapeHtml(d.id)}">${escapeHtml(t('download.action.deleteRecord'))}</button>
+      </div>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('button[data-act]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const { act, id } = btn.dataset;
+      try {
+        if (act === 'open') {
+          const r = await api.openDownload(id);
+          if (r && r.ok === false && r.error) showToast(r.error);
+        } else if (act === 'del') {
+          await api.removeDownloadHistory(id);
+          showToast(t('download.recordRemoved'));
+        }
+      } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
+      refreshDownloadHistory();
+    });
+  });
+}
+
+// ==================== 清除浏览数据 ====================
+function readClearOptions() {
+  const val = (sel) => { const el = $(sel); return !!(el && el.checked); };
+  return {
+    range: ($('#clear-range') && $('#clear-range').value) || 'all',
+    history: val('#clear-history'),
+    downloads: val('#clear-downloads'),
+    bookmarks: val('#clear-bookmarks'),
+    cookies: val('#clear-cookies'),
+    cache: val('#clear-cache'),
+  };
+}
+
+async function refreshPrivacyStats() {
+  const el = $('#privacy-stats');
+  if (!el) return;
+  try {
+    const s = await api.privacyStats();
+    el.textContent = t('privacy.stats', s.history || 0, s.downloads || 0, s.bookmarks || 0);
+  } catch (e) { warn('privacyStats', e.message); }
+}
+
+async function runClearBrowsingData() {
+  const opts = readClearOptions();
+  if (!opts.history && !opts.downloads && !opts.bookmarks && !opts.cookies && !opts.cache) {
+    showToast(t('privacy.noneSelected'));
+    return;
+  }
+  const btn = $('#clear-now-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api.clearBrowsingData(opts);
+    if (res && res.ok) showToast(t('privacy.done'));
+    else if (res && res.empty) showToast(t('privacy.noneSelected'));
+    // canceled: 用户取消，不做提示
+  } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
+  if (btn) btn.disabled = false;
+  refreshPrivacyStats();
+  if (isSectionActive('history')) loadHistoryList();
+  if (isSectionActive('bookmarks')) loadBookmarkManager();
+  refreshDownloads();
+  refreshDownloadHistory();
+  refreshStar();
+  if (!isHidden('#bookmarks-panel')) renderBookmarksPanel();
 }
 
 // ---------- 关于页：内嵌内核卡片 ----------
@@ -257,19 +631,23 @@ function applyUpdateState(s) {
 // ---------- 设置面板 ----------
 function openSettings() {
   closeDownloadPanel();
+  const bm = $('#bookmarks-panel'); if (bm) bm.classList.add('hidden');
   const ov = $('#settings-overlay'), panel = $('#settings-panel');
   if (!ov || !panel) return;
   ov.classList.remove('hidden');
   panel.classList.remove('hidden');
   setOverlay(true);
   refreshSettings();
+  refreshPrivacyStats();
+  const active = document.querySelector('.sp-nav-item.active');
+  if (active) switchSection(active.dataset.section);
 }
 
 function closeSettings() {
   const ov = $('#settings-overlay'), panel = $('#settings-panel');
   if (ov) ov.classList.add('hidden');
   if (panel) panel.classList.add('hidden');
-  setOverlay(false);
+  if (isHidden('#download-panel') && isHidden('#bookmarks-panel')) setOverlay(false);
 }
 
 function refreshSettings() {
@@ -301,6 +679,12 @@ function switchSection(name) {
   if (name === 'plugins') {
     if (!pluginCatalogLoaded && !pluginCatalogLoading) loadPluginCatalog(false);
     renderInstalledPlugins();
+  } else if (name === 'history') {
+    loadHistoryList();
+  } else if (name === 'bookmarks') {
+    loadBookmarkManager();
+  } else if (name === 'privacy') {
+    refreshPrivacyStats();
   }
 }
 
@@ -392,15 +776,16 @@ function closeDownloadPanel() {
   }
   clearInterval(downloadTimer);
   downloadTimer = null;
-  setOverlay(false);
+  if (isHidden('#settings-panel') && isHidden('#bookmarks-panel')) setOverlay(false);
 }
 
 // 打开下载面板（不切换：面板已打开时保持）
 function openDownloadPanel() {
-  // 两个面板互斥
-  const ov = $('#settings-overlay'), sp = $('#settings-panel');
+  // 面板互斥
+  const ov = $('#settings-overlay'), sp = $('#settings-panel'), bm = $('#bookmarks-panel');
   if (ov) ov.classList.add('hidden');
   if (sp) sp.classList.add('hidden');
+  if (bm) bm.classList.add('hidden');
   const panel = $('#download-panel');
   if (!panel) return;
   panel.classList.remove('hidden');
@@ -408,10 +793,13 @@ function openDownloadPanel() {
   setOverlay(true);
   autoPasteLink(true);   // 打开面板时自动读取剪贴板里的链接
   refreshDownloads();
+  refreshDownloadHistory();
   clearInterval(downloadTimer);
+  let tick = 0;
   downloadTimer = setInterval(() => {
     if (isHidden('#download-panel')) { clearInterval(downloadTimer); downloadTimer = null; return; }
     refreshDownloads();
+    if ((++tick % 3) === 0) refreshDownloadHistory();
   }, 1000);
 }
 
@@ -482,6 +870,48 @@ function bindEvents() {
   // 下载按钮
   on('#btn-download', 'click', toggleDownloadPanel);
   on('#download-close', 'click', closeDownloadPanel);
+  on('#btn-bookmarks', 'click', toggleBookmarksPanel);
+  on('#bookmarks-close', 'click', closeBookmarksPanel);
+  const bmSearch = $('#bm-panel-search');
+  if (bmSearch) bmSearch.addEventListener('input', () => {
+    clearTimeout(bmSearch._t);
+    bmSearch._t = setTimeout(renderBookmarksPanel, 180);
+  });
+  on('#bookmarks-clear', 'click', clearAllBookmarks);
+  on('#btn-star', 'click', onStarClick);
+  on('#zoom-badge', 'click', () => { api.setZoom('reset'); showToast(t('toast.zoomReset')); });
+  on('#btn-fullscreen', 'click', () => { try { api.toggleFullscreen(); } catch (e) { warn(e.message); } });
+  on('#dl-history-clear', 'click', async () => {
+    if (!confirm(t('download.historyClearConfirm'))) return;
+    try {
+      await api.clearDownloadHistory(0);
+      showToast(t('download.historyCleared'));
+      refreshDownloadHistory();
+    } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
+  });
+
+  // 设置：历史记录 / 收藏夹 / 清除浏览数据
+  const hSearch = $('#history-search');
+  if (hSearch) hSearch.addEventListener('input', () => {
+    clearTimeout(hSearch._t);
+    hSearch._t = setTimeout(loadHistoryList, 180);
+  });
+  on('#history-clear', 'click', async () => {
+    if (!confirm(t('history.clearConfirm'))) return;
+    try {
+      await api.clearHistory();
+      showToast(t('history.cleared'));
+      loadHistoryList();
+      refreshPrivacyStats();
+    } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
+  });
+  const bSearch = $('#bmgr-search');
+  if (bSearch) bSearch.addEventListener('input', () => {
+    clearTimeout(bSearch._t);
+    bSearch._t = setTimeout(loadBookmarkManager, 180);
+  });
+  on('#bmgr-clear', 'click', clearAllBookmarks);
+  on('#clear-now-btn', 'click', runClearBrowsingData);
   on('#open-download-dir', 'click', async () => {
     try {
       const list = await api.listDownloads();
@@ -594,11 +1024,14 @@ function bindEvents() {
     pSearch._t = setTimeout(renderStoreList, 180);
   });
 
-  // 点击面板外部关闭（不含按钮与面板本身）
+  // 点击面板外部关闭（不含按钮与面板本身；设置面板有独立遮罩）
   document.addEventListener('mousedown', (e) => {
-    if (!e.target.closest('#download-panel') && !e.target.closest('#btn-download')
-        && !e.target.closest('#settings-panel') && !e.target.closest('#btn-settings')) {
-      if (!isHidden('#download-panel')) closeDownloadPanel();
+    if (e.target.closest('#settings-panel') || e.target.closest('#btn-settings') || e.target.closest('#settings-overlay')) return;
+    if (!isHidden('#download-panel') && !e.target.closest('#download-panel') && !e.target.closest('#btn-download')) {
+      closeDownloadPanel();
+    }
+    if (!isHidden('#bookmarks-panel') && !e.target.closest('#bookmarks-panel') && !e.target.closest('#btn-bookmarks')) {
+      closeBookmarksPanel();
     }
   });
 }
@@ -627,7 +1060,8 @@ let pluginCatalogLoading = false;
 let pluginInstallingId = '';
 const pluginSettingListeners = {}; // pluginId -> [fn]
 
-const PLUGIN_DEFAULT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h4v3a2 2 0 104 0V3h2a2 2 0 012 2v4h-3a2 2 0 100 4h3v4a2 2 0 01-2 2h-4v-3a2 2 0 10-4 0v3H5a2 2 0 01-2-2v-4h3a2 2 0 100-4H3V5a2 2 0 012-2h4z"/></svg>';
+// 所有应用/插件/界面默认图标统一为 Go Explorer 标志（assets/logo.png）
+const PLUGIN_DEFAULT_ICON = '<img class="ge-default-icon" src="../../assets/logo.png" alt="" draggable="false">';
 
 function isZh() {
   return !String((config && config.language) || 'zh-CN').toLowerCase().startsWith('en');

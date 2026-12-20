@@ -89,3 +89,13 @@
 - **桌面**：`D:/GoExplorer-Setup-1.0.0-beta.1.exe`（新原生联网版 0.9MB，替换旧 97MB Electron 向导）、`D:/GoExplorer-Setup-1.0.0-beta.1-Offline-x64.exe`（155.7MB）。
 - **主机清理**：`dist-packages/` 只保留 x64 三件套（x64 zip、联网 Setup、Offline-x64）+ manifest.json；已删 x86 / Win7x64 的 zip 与离线 exe、旧 `dist/`、旧 `installer/dist/`、旧测试缓存；`build-cache/` 清空（D 盘可用 ≈ 87GB）。
 - **代码**：主仓提交 `a514cf4` 已推送 GitHub 与 Gitee；插件仓库 `WiseWang1013/go-explorer-plugins` 已推送 GitHub 与 Gitee 并公开。
+
+
+### 2026-12-20 13:17 收尾：崩溃自愈修复 + 重构建 + 上传
+
+- **崩溃根因**：打包版/源码版新标签渲染进程 `crashed 5` 后，自愈逻辑向已死亡的 webContents 反复 `loadURL`，形成「崩溃→加载失败→再崩溃」死循环，表现为新标签空白、地址栏跳转失效。用户录屏中看到的空白页即残留测试实例处于该崩溃态。
+- **修复**：`src/main/index.js` 把自愈改为**重建该标签的 WebContentsView**（`recreateTabView`），并限制 10 秒内连续崩溃超过 3 次则显示错误页；内置页（新标签/离线小游戏）加载失败短延迟重试并只重建一次；错误页「重新加载」按失败 URL 重新导航，新增 `src/preload/content.js` 暴露最小 `goExplorerPage.retry` 桥接。
+- **验证**：源码版与全新安装的打包版（`D://Go Explorer`）均通过完整 e2e（新标签→搜索→example.com→口令游戏→错误页嵌入游戏），崩溃次数 0；crashlimit 测试确认超限后显示错误页、重试可恢复；缩放徽章显示/重置正常。测试进程已全部结束，避免再次出现「双击只聚焦到崩溃窗口」。
+- **构建**：三变体 zip + 联网版 Setup + 三个离线版 Setup 全部重新生成（12:55），manifest sha256 更新。
+- **桌面**：`D:/GoExplorer-Setup-1.0.0-beta.1.exe` 与 `-Offline-x64.exe` 已替换为最新构建，sha256 与 dist-packages 一致；桌面与开始菜单快捷方式指向 `D://Go Explorer\Go Explorer.exe`（Ge 图标）。
+- **仓库**：GitHub / Gitee 上所有仓库已确认 public；Release v1.0.0-beta.1 附件重新上传中。

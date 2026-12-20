@@ -4,23 +4,69 @@
   <meta charset="UTF-8">
   <title>无法访问此网站</title>
   <style>
-    body { margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; color: #202124; background: #fff; }
-    h1 { font-size: 22px; font-weight: 500; }
-    .msg { color: #5f6368; margin-top: 8px; max-width: 560px; text-align: center; line-height: 1.7; }
-    code { background: #f1f3f4; padding: 2px 6px; border-radius: 4px; }
+    *{box-sizing:border-box}
+    body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+      font-family:"Segoe UI","Microsoft YaHei",Roboto,sans-serif;color:#202124;background:#fff;padding:24px;text-align:center}
+    .ico{width:56px;height:56px;color:#80868b;margin-bottom:14px}
+    h1{font-size:22px;font-weight:500;margin:0 0 10px}
+    .msg{color:#5f6368;font-size:13px;line-height:1.8;max-width:560px}
+    code{background:#f1f3f4;padding:1px 6px;border-radius:4px;font-family:Consolas,monospace;font-size:12px;word-break:break-all}
+    .row{display:flex;gap:10px;margin-top:20px;flex-wrap:wrap;justify-content:center}
+    button{font:inherit;font-size:13px;cursor:pointer;border-radius:6px;padding:8px 16px;border:1px solid #dadce0;background:#fff;color:#1a73e8}
+    button:hover{background:#f8f9fa}
+    button.primary{background:#1a73e8;border-color:#1a73e8;color:#fff}
+    button.primary:hover{background:#1765cc}
+    .game-tip{margin-top:22px;padding-top:16px;border-top:1px solid #eceff1;color:#5f6368;font-size:12px}
+    #game-wrap{position:fixed;inset:0;z-index:50;background:#fff;display:none}
+    #game-wrap.on{display:block}
+    #game-frame{width:100%;height:100%;border:0;display:block}
+    #game-close{position:fixed;right:12px;top:10px;z-index:60;padding:5px 12px;font-size:12px;border-radius:6px;
+      border:1px solid #dadce0;background:rgba(255,255,255,.92);color:#5f6368;box-shadow:0 1px 3px rgba(60,64,67,.2)}
+    #game-close:hover{background:#f1f3f4;color:#202124}
   </style>
 </head>
 <body>
+  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="9"/><path d="M9 9.5c0-1.6 1.3-2.7 3-2.7s3 1.1 3 2.7c0 1.9-3 2.2-3 4.2"/><circle cx="12" cy="17.2" r=".6" fill="currentColor"/>
+  </svg>
   <h1>无法访问此网站</h1>
-  <div class="msg" id="msg"></div>
-  <div class="msg" style="margin-top:24px">请检查网络连接，或确认网址是否正确。</div>
+  <div class="msg">
+    无法访问 <code id="err-url"></code><br>错误代码：<code id="err-code"></code>
+    <div id="err-desc" style="margin-top:6px"></div>
+  </div>
+  <div class="row">
+    <button class="primary" id="btn-retry">重新加载</button>
+    <button id="btn-game">离线小游戏 · 小球闯迷宫</button>
+  </div>
+  <div class="game-tip" id="game-tip">网络不可用时，可以在这里直接玩内嵌的离线小游戏。</div>
+
+  <div id="game-wrap">
+    <iframe id="game-frame" title="离线小游戏" src="offline-game.html"></iframe>
+  </div>
+  <button id="game-close" class="hidden" style="display:none">关闭小游戏</button>
+
   <script>
     const p = new URLSearchParams(location.search);
-    document.getElementById('msg').innerHTML =
-      '无法访问 <code></code><br>错误代码：<code></code>';
-    const codes = document.querySelectorAll('#msg code');
-    codes[0].textContent = p.get('url') || '';
-    codes[1].textContent = p.get('code') || '';
+    document.getElementById('err-url').textContent = p.get('url') || '';
+    document.getElementById('err-code').textContent = p.get('code') || '';
+    document.getElementById('err-desc').textContent = p.get('desc') || '';
+    const wrap = document.getElementById('game-wrap');
+    const closeBtn = document.getElementById('game-close');
+    document.getElementById('btn-game').addEventListener('click', () => {
+      wrap.classList.add('on');
+      closeBtn.style.display = 'block';
+    });
+    document.getElementById('btn-retry').addEventListener('click', () => {
+      if (window.goExplorerPage && window.goExplorerPage.retry) window.goExplorerPage.retry();
+      else {
+        const u = p.get('url') || '';
+        if (/^https?:\/\//i.test(u)) location.href = u; else location.reload();
+      }
+    });
+    closeBtn.addEventListener('click', () => {
+      wrap.classList.remove('on');
+      closeBtn.style.display = 'none';
+    });
   </script>
 </body>
 </html>

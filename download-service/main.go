@@ -46,6 +46,9 @@ func main() {
 	mux.HandleFunc("POST /api/downloads/{id}/resume", handleResume)
 	mux.HandleFunc("DELETE /api/downloads/{id}", handleCancel)
 	mux.HandleFunc("POST /api/downloads/{id}/open", handleOpen)
+	mux.HandleFunc("GET /api/history", handleHistory)
+	mux.HandleFunc("DELETE /api/history", handleClearHistory)
+	mux.HandleFunc("DELETE /api/history/{id}", handleRemoveHistory)
 
 	handler := withCORS(mux)
 	addr := "127.0.0.1:" + port
@@ -199,4 +202,30 @@ func handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// ---------- 下载历史记录 ----------
+
+func handleHistory(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, manager.History())
+}
+
+func handleRemoveHistory(w http.ResponseWriter, r *http.Request) {
+	if !manager.RemoveHistory(r.PathValue("id")) {
+		writeError(w, http.StatusNotFound, "记录不存在")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// handleClearHistory 清空历史；带 before=<unixMilli> 时只删除该时间之前的记录
+func handleClearHistory(w http.ResponseWriter, r *http.Request) {
+	var cutoff int64
+	if v := r.URL.Query().Get("before"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			cutoff = n
+		}
+	}
+	n := manager.ClearHistory(cutoff)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"status": "ok", "removed": n})
 }

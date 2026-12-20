@@ -21,6 +21,7 @@
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
     <EmbeddedResource Include="..\..\dist-packages\manifest.json" LogicalName="manifest.json" />
+    <EmbeddedResource Include="..\..\assets\logo.png" LogicalName="logo.png" />
     <EmbeddedResource Include="..\..\node_modules\7zip-bin\win\ia32\7za.exe" LogicalName="7za.exe" />
   </ItemGroup>
 </Project>

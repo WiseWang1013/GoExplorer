@@ -37,6 +37,8 @@ function loadEnv() {
   for (const k of proxyKeys) delete env[k]; // 构建期直连更快更稳
   env.ELECTRON_CACHE = path.join(CACHE, 'electron-cache');
   env.ELECTRON_BUILDER_CACHE = path.join(CACHE, 'eb-cache');
+  // electron-builder 的辅助二进制（winCodeSign 等）走国内镜像，避免直连 GitHub 失败
+  env.ELECTRON_BUILDER_BINARIES_MIRROR = process.env.ELECTRON_BUILDER_BINARIES_MIRROR || 'https://npmmirror.com/mirrors/electron-builder-binaries/';
   env.TEMP = path.join(CACHE, 'tmp');
   env.TMP = path.join(CACHE, 'tmp');
   return env;

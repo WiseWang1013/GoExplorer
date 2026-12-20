@@ -4,6 +4,12 @@
  * 支持用户自定义快捷方式（配置存于 config.json）。
  */
 const i18n = require('./i18n');
+const fs = require('fs');
+const path = require('path');
+
+// 界面统一默认图标：Go Explorer 的 Ge 标志（assets/logo.png，内联为 data URL）
+let LOGO_DATA = '';
+try { LOGO_DATA = 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, '..', '..', 'assets', 'logo.png')).toString('base64'); } catch (_) { LOGO_DATA = ''; }
 
 // 默认快捷方式（用户未自定义时使用）
 const DEFAULT_SHORTCUTS = [
@@ -61,6 +67,7 @@ function buildNewTabHTML(options) {
   }
   .logo{font-size:42px;font-weight:300;letter-spacing:-1px;margin-bottom:28px}
   .logo b{color:var(--accent);font-weight:600}
+  .brand-mark{width:46px;height:46px;object-fit:contain;margin-bottom:12px;opacity:.88}
   .search{width:min(600px,80vw)}
   .search-box{
     display:flex;align-items:center;height:46px;border:1px solid var(--border);
@@ -114,6 +121,7 @@ function buildNewTabHTML(options) {
 </style>
 </head>
 <body>
+  ${LOGO_DATA ? `<img class="brand-mark" src="${LOGO_DATA}" alt="" style="${dark ? 'filter:invert(1);' : ''}">` : ''}
   <div class="logo">Go <b>Explorer</b></div>
   <form class="search" id="search-form">
     <div class="search-box">
@@ -181,6 +189,8 @@ function buildNewTabHTML(options) {
       e.preventDefault();
       var q = document.getElementById('q').value.trim();
       if (!q) return;
+      // 彩蛋口令：在当前页直接打开内嵌小游戏
+      if (/^goexplore>_<game$/i.test(q)) { if (api.openGame) api.openGame(); return; }
       var target = q;
       if (!/^https?:\\/\\//i.test(q)) {
         target = /^[^\\s]+\\.[^\\s]+$/.test(q)

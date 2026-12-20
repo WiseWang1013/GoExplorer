@@ -1,8 +1,12 @@
 /**
  * Go Explorer 主进程
  * 职责：窗口 / 标签页 / 导航 / IPC / 下载服务 / 引擎调度
+ * 兼容：Electron 45（x64 标准版，WebContentsView）与 Electron 22（x86 轻量版 / Win7 兼容版，BrowserView）
  */
-const { app, BrowserWindow, BrowserView, ipcMain, session, Menu, shell, dialog, clipboard } = require('electron');
+const electron = require('electron');
+const { app, BrowserWindow, BrowserView, ipcMain, session, Menu, shell, dialog, clipboard } = electron;
+const WebContentsView = electron.WebContentsView; // Electron 22 上为 undefined
+const USE_WCV = typeof WebContentsView === 'function';
 const path = require('path');
 const fs = require('fs');
 // 打包版本：配置与下载数据放在安装目录 data 下（便携化，不往 C 盘用户目录写东西）
@@ -29,6 +33,8 @@ const { VARIANT } = require('./variant');
 const { DownloadService } = require('./download-service');
 const updater = require('./updater');
 const plugins = require('./plugins');
+const history = require('./history');
+const bookmarks = require('./bookmarks');
 const { SEARCH_ENGINES, DEFAULT_ENGINE_ID, getEngine, buildSearchURL } = require('../shared/search-engines');
 const i18n = require('../shared/i18n');
 const { buildNewTabDataURL } = require('../shared/newtab-template');
@@ -37,12 +43,16 @@ const { buildNewTabDataURL } = require('../shared/newtab-template');
 i18n.setLocale(getConfig().language || 'zh-CN');
 
 const TOOLBAR_HEIGHT = 84; // 标签栏 40 + 地址栏 44，与 CSS 保持一致
+const GAME_CODE_RE = /^goexplore>_<game$/i;          // 彩蛋口令：输入后当前页变成离线小游戏
+const GAME_URL = 'goexplorer://game';
+const ZOOM_LEVELS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+const ERROR_PAGE_NAME = 'error.html';
 
 let mainWindow = null;
-let tabs = [];          // { id, view, title, url, loading }
+let tabs = [];          // { id, view, wc, title, url, loading, favicon, zoom, isNewTab, game, error, errorUrl, crashed }
 let activeId = null;
 let seq = 0;
-let overlayActive = false; // 设置/下载面板打开时，隐藏原生 BrowserView 避免遮挡 UI
+let overlayActive = false; // 设置/下载面板打开时，隐藏原生网页视图避免遮挡 UI
 let pendingSave = null;    // 等待用户在下载面板选择保存方式的请求 { url, wc, filename }
 
 const downloads = new DownloadService();
@@ -51,6 +61,20 @@ function newId() { return `t${++seq}-${Date.now().toString(36)}`; }
 function getTab(id) { return tabs.find((t) => t.id === id) || null; }
 function getActive() { return getTab(activeId); }
 
+function broadcast(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
+function broadcastTabs() {
+  broadcast('tabs:state', {
+    tabs: tabs.map((t) => ({ id: t.id, title: t.title, url: t.url, loading: t.loading, favicon: t.favicon })),
+    activeId,
+  });
+}
+function broadcastHistory() { broadcast('history:changed'); }
+function broadcastBookmarks() { broadcast('bookmarks:changed'); }
+
 // Electron 45+ 推荐 navigationHistory，旧版本回退到 canGoBack/canGoForward
 function canGo(wc, dir) {
   try {
@@ -58,6 +82,37 @@ function canGo(wc, dir) {
     if (nh && typeof nh[dir] === 'function') return nh[dir]();
   } catch (_) { /* ignore */ }
   return dir === 'canGoBack' ? wc.canGoBack() : wc.canGoForward();
+}
+
+// ---------- 原生视图（WebContentsView / BrowserView 自适应） ----------
+function createView(preload) {
+  const webPreferences = { contextIsolation: true, nodeIntegration: false, sandbox: false, zoomFactor: 1 };
+  if (preload) webPreferences.preload = preload;
+  const view = USE_WCV ? new WebContentsView({ webPreferences }) : new BrowserView({ webPreferences });
+  try { view.setBackgroundColor('#ffffff'); } catch (_) { /* ignore */ }
+  return view;
+}
+function attachView(view) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    if (USE_WCV) mainWindow.contentView.addChildView(view);
+    else mainWindow.addBrowserView(view);
+  } catch (e) { console.warn('[视图] 挂载失败:', e.message); }
+}
+function detachView(view) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    if (USE_WCV) mainWindow.contentView.removeChildView(view);
+    else mainWindow.removeBrowserView(view);
+  } catch (_) { /* ignore */ }
+}
+function destroyView(view) {
+  try {
+    if (view.webContents && !view.webContents.isDestroyed()) {
+      if (typeof view.webContents.close === 'function') view.webContents.close();
+      else view.webContents.destroy();
+    }
+  } catch (_) { /* ignore */ }
 }
 
 // ---------- 窗口 ----------
@@ -69,7 +124,7 @@ function createWindow() {
     minHeight: 520,
     frame: false,             // 自定义 Chrome 风格标题栏
     show: false,
-    icon: path.join(__dirname, '..', '..', 'assets', 'app.ico'), // 窗口与任务栏图标
+    icon: path.join(__dirname, '..', '..', 'assets', 'app.ico'), // 统一 Ge 标志
     backgroundColor: '#ffffff',
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'index.js'),
@@ -81,118 +136,323 @@ function createWindow() {
 
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.on('resize', () => updateBounds());
+  mainWindow.on('maximize', () => updateBounds());
+  mainWindow.on('unmaximize', () => updateBounds());
+  mainWindow.on('enter-full-screen', () => { updateBounds(); notifyFullscreen(); });
+  mainWindow.on('leave-full-screen', () => { updateBounds(); notifyFullscreen(); });
   mainWindow.on('closed', () => { mainWindow = null; });
-
-  // 统一处理应用内所有新窗口请求 -> 转为新标签
-  app.on('web-contents-created', (_event, contents) => {
-    contents.setWindowOpenHandler(({ url }) => {
-      createTab(url);
-      return { action: 'deny' };
-    });
-    attachInputShortcuts(contents);
-  });
 
   setupDownloadInterceptor();
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 }
 
+// 统一处理所有 webContents 的新窗口请求与快捷键（只注册一次）
+function setupContentsHooks() {
+  app.on('web-contents-created', (_event, contents) => {
+    contents.setWindowOpenHandler(({ url }) => {
+      if (url) createTab(url);
+      return { action: 'deny' };
+    });
+    attachInputShortcuts(contents);
+  });
+}
+
 // ---------- 标签页 ----------
-function createTab(url) {
+function newTabDataURL() {
+  const cfg = getConfig();
+  const engine = getEngine(cfg.defaultSearchEngine);
+  return buildNewTabDataURL({ shortcuts: cfg.shortcuts, engineUrl: engine.url, locale: cfg.language, theme: cfg.theme });
+}
+
+function safeLoadURL(wc, url) {
+  try {
+    const p = wc.loadURL(url);
+    if (p && typeof p.catch === 'function') {
+      p.catch((err) => {
+        const msg = String((err && err.message) || err);
+        if (/ERR_ABORTED|\(-3\)/i.test(msg)) return; // 被新导航打断，正常现象
+        console.warn('[导航] 加载失败:', url, msg);
+      });
+    }
+  } catch (e) {
+    console.warn('[导航] 加载异常:', url, e.message);
+  }
+}
+
+function loadNewTab(tab) {
+  tab.isNewTab = true; tab.game = false; tab.error = false; tab.errorUrl = ''; tab.internalRetries = 0;
+  tab.url = 'about:newtab';
+  safeLoadURL(tab.wc, newTabDataURL());
+}
+
+function loadGame(tab) {
+  tab.isNewTab = false; tab.game = true; tab.error = false; tab.errorUrl = ''; tab.internalRetries = 0;
+  tab.title = '小球闯迷宫';
+  tab.url = GAME_URL;
+  tab.zoom = 1;
+  applyZoom(tab);
+  const file = path.join(__dirname, '..', 'renderer', 'offline-game.html');
+  try {
+    const p = tab.wc.loadFile(file);
+    if (p && p.catch) p.catch((err) => console.warn('[小游戏] 加载失败:', err.message));
+  } catch (e) { console.warn('[小游戏] 加载异常:', e.message); }
+  notifyTabs(); notifyNav();
+}
+
+function createTab(url, opts) {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  opts = opts || {};
+  if (!opts.keepOverlay) resetOverlay();
   const id = newId();
   const isNewTab = !url;
-  const view = new BrowserView({
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      // 新标签页注入专用桥接，用于自定义快捷方式；普通网页不注入
-      preload: isNewTab ? path.join(__dirname, '..', 'preload', 'newtab.js') : undefined,
-    },
-  });
-  const tab = { id, view, title: '新标签页', url: url || 'about:newtab', loading: false, favicon: null };
-  plugins.attachTab(view.webContents);
+  const view = createView(isNewTab ? path.join(__dirname, '..', 'preload', 'newtab.js') : path.join(__dirname, '..', 'preload', 'content.js'));
+  const wc = view.webContents;
+  const tab = {
+    id, view, wc,
+    title: isNewTab ? '新标签页' : '加载中…',
+    url: url || 'about:newtab',
+    loading: false, favicon: null, zoom: 1,
+    isNewTab, game: false, error: false, errorUrl: '', crashed: 0, crashAt: 0, dead: false, internalRetries: 0, recreatedOnFail: false,
+  };
+  try { plugins.attachTab(wc); } catch (e) { console.warn('[插件] 挂载失败:', e.message); }
+  bindTabEvents(tab);
+  tabs.push(tab);
+  if (tabs.length === 1) {
+    activeId = id;
+    attachView(view);
+    updateBounds();
+  } else {
+    switchTab(id);
+  }
+  if (url) {
+    if (isGameCode(url)) loadGame(tab);
+    else { tab.isNewTab = false; safeLoadURL(wc, normalizeTarget(url)); }
+  } else {
+    loadNewTab(tab);
+  }
+  notifyTabs();
+  notifyNav();
+  if (url) notifyZoom();
+  return id;
+}
 
-  // 网站通过 <link rel="icon"> 声明的 favicon，取尺寸最大的一个
-  view.webContents.on('page-favicon-updated', (_e, favicons) => {
+function isGameCode(input) {
+  return GAME_CODE_RE.test(String(input || '').trim());
+}
+
+function normalizeTarget(url) {
+  const raw = String(url || '').trim();
+  if (/^(https?|file|data|about):/i.test(raw)) return raw;
+  if (/^(localhost|127\.0\.0\.1|\[::1\])/i.test(raw)) return 'http://' + raw;
+  if (/^[^\s]+\.[^\s]+$/.test(raw)) return 'https://' + raw;
+  return buildSearchURL(raw, getConfig().defaultSearchEngine);
+}
+
+function bindTabEvents(tab) {
+  const wc = tab.wc;
+  // 事件只对“当前绑定且仍存活”的 webContents 生效；崩溃重建视图后旧 wc 的残余事件一律忽略
+  const alive = () => tabs.includes(tab) && tab.wc === wc && !wc.isDestroyed();
+
+  // 网站声明的 favicon，取尺寸最大的一个
+  wc.on('page-favicon-updated', (_e, favicons) => {
     if (!favicons || !favicons.length) return;
     tab.favicon = favicons[favicons.length - 1];
     notifyTabs();
   });
 
-  view.webContents.on('did-start-loading', () => { tab.loading = true; notifyTabs(); notifyNav(); });
-  view.webContents.on('did-stop-loading', () => { tab.loading = false; notifyTabs(); notifyNav(); });
-  view.webContents.on('did-navigate', (_e, u) => {
-    // 内嵌新标签页是 data: URL，不暴露到地址栏
-    tab.url = u.startsWith('data:') ? 'about:newtab' : u;
+  wc.on('did-start-loading', () => { if (!alive()) return; tab.loading = true; notifyTabs(); notifyNav(); });
+  wc.on('did-stop-loading', () => { if (!alive()) return; tab.loading = false; notifyTabs(); notifyNav(); });
+
+  wc.on('did-navigate', (_e, u) => {
+    if (!alive()) return;
+    if (String(u).includes('/' + ERROR_PAGE_NAME)) {
+      // 错误页：地址栏仍显示原来的网址
+      tab.error = true;
+      tab.url = tab.errorUrl || tab.url;
+      notifyTabs(); notifyNav();
+      return;
+    }
+    tab.error = false;
+    if (String(u).startsWith('data:')) {
+      tab.url = 'about:newtab'; tab.isNewTab = true;
+    } else {
+      tab.url = u;
+      tab.isNewTab = false;
+      tab.game = /offline-game\.html/i.test(u);
+      if (/^https?:/i.test(u)) { history.add(u, tab.title); broadcastHistory(); }
+    }
+    applyZoom(tab);
     notifyTabs(); notifyNav();
   });
-  view.webContents.on('did-navigate-in-page', (_e, u) => {
-    if (u.startsWith('data:')) return;
-    tab.url = u; notifyTabs(); notifyNav();
-  });
-  view.webContents.on('page-title-updated', (_e, title) => { tab.title = title; notifyTabs(); notifyNav(); });
-  view.webContents.on('did-fail-load', (_e, code, desc, u) => {
-    if (code === -3) return; // 用户主动取消
-    tab.loading = false;
-    view.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'error.html'), {
-      query: { url: u, code: String(code), desc },
-    });
-    notifyTabs();
-  });
-  view.webContents.on('context-menu', (_e, params) => showContextMenu(view, params));
 
-  tabs.push(tab);
-  if (tabs.length === 1) {
-    activeId = id;
-    mainWindow.addBrowserView(view);
-    updateBounds();
-  } else {
-    // 正常浏览器行为：新建标签页（＋、Ctrl+T、window.open）立即激活到前台
-    switchTab(id);
+  wc.on('did-navigate-in-page', (_e, u, isMainFrame) => {
+    if (!alive()) return;
+    if (isMainFrame === false) return;
+    if (String(u).startsWith('data:') || String(u).includes('/' + ERROR_PAGE_NAME)) return;
+    tab.url = u;
+    if (/^https?:/i.test(u)) { history.add(u, tab.title); broadcastHistory(); }
+    notifyTabs(); notifyNav();
+  });
+
+  wc.on('page-title-updated', (_e, title) => {
+    if (!alive()) return;
+    if (tab.error) return; // 错误页不覆盖标签标题
+    tab.title = title || tab.title;
+    if (/^https?:/i.test(tab.url) && history.updateTitle(tab.url, title)) broadcastHistory();
+    notifyTabs(); notifyNav();
+  });
+
+  wc.on('did-fail-load', (_e, code, desc, validatedURL, isMainFrame) => {
+    if (!alive()) return;
+    if (isMainFrame === false) return;          // 子框架（广告/内嵌）失败不影响整页
+    if (code === -3 || code === -20) return;    // 用户取消 / 被客户端拦截
+    const u = String(validatedURL || '');
+    if (!u || /^(devtools:|chrome:|about:)/i.test(u)) return;
+    if (u.includes('/' + ERROR_PAGE_NAME)) return; // 错误页自身失败不再递归
+    if (tab.error) return;                      // 已经是错误页，避免循环
+    if (/^(data:|file:)/i.test(u)) {
+      // 内置页面（新标签页 / 离线小游戏 / 错误页）加载失败：短延迟重试，仍失败则重建视图
+      retryInternalLoad(tab, wc, u, code, desc);
+      return;
+    }
+    showTabError(tab, code, desc, u);
+  });
+
+  wc.on('did-finish-load', () => {
+    if (!alive()) return;
+    if (!tab.error) { tab.internalRetries = 0; tab.recreatedOnFail = false; }
+    applyZoom(tab);
+    if (tab.id === activeId) updateBounds(); // 保证当前标签视图尺寸正确
+    notifyNav();
+  });
+
+  // 渲染进程异常退出（崩溃）自愈：重建该标签的 WebContentsView（而不是往已经死掉的 webContents 上重载），
+  // 连续多次崩溃则停止重试并显示错误页，避免无限崩溃循环。
+  wc.on('render-process-gone', (_e, details) => {
+    if (!tabs.includes(tab) || tab.wc !== wc) return;
+    const reason = details && details.reason;
+    if (reason === 'clean-exit') return;
+    console.warn('[标签] 渲染进程退出:', tab.id, reason, details && details.exitCode);
+    const now = Date.now();
+    if (!tab.crashAt || now - tab.crashAt > 10000) tab.crashed = 0; // 10 秒内连续崩溃才累计
+    tab.crashAt = now;
+    tab.crashed = (tab.crashed || 0) + 1;
+    tab.dead = true;
+    if (tab.crashed > 3) {
+      tab.crashed = 0; tab.dead = false;
+      setTimeout(() => {
+        if (!tabs.includes(tab) || tab.wc !== wc) return;
+        const target = tab.game ? GAME_URL : (tab.errorUrl || tab.url || 'about:newtab');
+        showTabError(tab, -2, '渲染进程异常退出', target);
+      }, 150);
+      return;
+    }
+    setTimeout(() => {
+      if (!tabs.includes(tab) || tab.wc !== wc) return;
+      recreateTabView(tab);
+      tab.dead = false;
+      tab.internalRetries = 0;
+      if (tab.isNewTab) { loadNewTab(tab); notifyTabs(); notifyNav(); }
+      else if (tab.game) loadGame(tab);
+      else if (tab.error && tab.errorUrl) showTabError(tab, -2, '渲染进程异常退出', tab.errorUrl);
+      else if (/^https?:/i.test(tab.url)) safeLoadURL(tab.wc, tab.url);
+      else { loadNewTab(tab); notifyTabs(); notifyNav(); }
+    }, 250);
+  });
+
+  // Ctrl + 滚轮缩放
+  wc.on('zoom-changed', (_e, dir) => {
+    if (!alive()) return;
+    zoomBy(tab, dir === 'in' ? 1 : -1);
+  });
+
+  wc.on('context-menu', (_e, params) => showContextMenu(tab, params));
+}
+
+// 重建标签页的原生视图（用于渲染进程崩溃后的自愈）
+function recreateTabView(tab) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const wasActive = tab.id === activeId;
+  const oldView = tab.view;
+  const preload = path.join(__dirname, '..', 'preload', tab.isNewTab ? 'newtab.js' : 'content.js');
+  const view = createView(preload);
+  const wc = view.webContents;
+  tab.view = view;
+  tab.wc = wc;
+  try { plugins.attachTab(wc); } catch (e) { console.warn('[插件] 重挂失败:', e.message); }
+  bindTabEvents(tab);
+  try { wc.setZoomFactor(tab.zoom || 1); } catch (_) { /* ignore */ }
+  if (wasActive) detachView(oldView);
+  if (wasActive) attachView(view);
+  updateBounds();
+  destroyView(oldView);
+}
+
+// 内置页面（新标签页 / 离线小游戏）加载失败：短延迟重试，随后重建视图重试，仍失败则显示错误页
+function retryInternalLoad(tab, wc, u, code, desc) {
+  if (tab.dead || !tabs.includes(tab) || tab.wc !== wc) return;
+  tab.internalRetries = (tab.internalRetries || 0) + 1;
+  const attempt = tab.internalRetries;
+  if (attempt > 2) {
+    if (!tab.recreatedOnFail) {
+      tab.recreatedOnFail = true;
+      tab.error = false;
+      recreateTabView(tab);
+      if (tab.game) loadGame(tab);
+      else { loadNewTab(tab); notifyTabs(); notifyNav(); }
+      return;
+    }
+    tab.recreatedOnFail = false;
+    showTabError(tab, code, desc, tab.game ? GAME_URL : 'about:newtab');
+    return;
   }
-  if (url) {
-    view.webContents.loadURL(url);
-  } else {
-    // 新标签页 HTML 内嵌在 EXE 中（data: URL），不依赖外部文件
-    const cfg = getConfig();
-    const engine = getEngine(cfg.defaultSearchEngine);
-    view.webContents.loadURL(buildNewTabDataURL({
-      shortcuts: cfg.shortcuts,
-      engineUrl: engine.url,
-      locale: cfg.language,
-      theme: cfg.theme,
-    }));
-  }
-  notifyTabs();
-  notifyNav();
-  return id;
+  setTimeout(() => {
+    if (!tabs.includes(tab) || tab.wc !== wc || wc.isDestroyed() || tab.dead) return;
+    if (tab.game) loadGame(tab);
+    else { loadNewTab(tab); notifyTabs(); notifyNav(); }
+  }, 300 * attempt);
+}
+
+function showTabError(tab, code, desc, url) {
+  tab.error = true; tab.errorUrl = url || tab.url; tab.title = '无法访问此网站'; tab.loading = false;
+  tab.internalRetries = 0; tab.recreatedOnFail = false;
+  try {
+    const p = tab.wc.loadFile(path.join(__dirname, '..', 'renderer', ERROR_PAGE_NAME), {
+      query: { url: String(url || ''), code: String(code), desc: String(desc || '') },
+    });
+    if (p && p.catch) p.catch(() => {});
+  } catch (_) { /* ignore */ }
+  notifyTabs(); notifyNav();
 }
 
 function switchTab(id) {
   const tab = getTab(id);
   if (!tab || id === activeId) return;
   const prev = getActive();
-  if (prev) mainWindow.removeBrowserView(prev.view);
+  if (prev) detachView(prev.view);
   activeId = id;
-  mainWindow.addBrowserView(tab.view);
+  attachView(tab.view);
   updateBounds();
+  applyZoom(tab);
   notifyTabs();
   notifyNav();
+  notifyZoom();
 }
 
 function closeTab(id) {
   const idx = tabs.findIndex((t) => t.id === id);
   if (idx < 0) return;
   const tab = tabs[idx];
-  if (tab.id === activeId) mainWindow.removeBrowserView(tab.view);
-  tab.view.webContents.destroy();
+  const wasActive = tab.id === activeId;
+  if (wasActive) detachView(tab.view);
+  destroyView(tab.view);
   tabs.splice(idx, 1);
   if (tabs.length === 0) {
     activeId = null;
     createTab();
     return;
   }
-  if (activeId === id) {
+  if (wasActive) {
     const next = tabs[Math.min(idx, tabs.length - 1)];
     activeId = null;
     switchTab(next.id);
@@ -202,16 +462,15 @@ function closeTab(id) {
 }
 
 function updateBounds() {
-  if (!mainWindow) return;
-  const tab = getActive();
-  if (!tab) return;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
   const [w, h] = mainWindow.getSize();
-  // BrowserView 是原生子窗口，层级高于渲染进程 DOM。面板打开时把它缩到 0，
-  // 否则设置面板/下载面板超出工具栏的部分会被网页遮住，表现为「点不开」。
-  if (overlayActive) {
-    tab.view.setBounds({ x: 0, y: TOOLBAR_HEIGHT, width: 0, height: 0 });
-  } else {
-    tab.view.setBounds({ x: 0, y: TOOLBAR_HEIGHT, width: w, height: Math.max(0, h - TOOLBAR_HEIGHT) });
+  // BrowserView / WebContentsView 是原生子窗口，层级高于渲染进程 DOM。面板打开时缩到 0，
+  // 否则设置面板/下载面板会被网页遮住；所有标签统一设置，切换标签时尺寸始终正确。
+  const b = overlayActive
+    ? { x: 0, y: TOOLBAR_HEIGHT, width: 0, height: 0 }
+    : { x: 0, y: TOOLBAR_HEIGHT, width: Math.max(0, w), height: Math.max(0, h - TOOLBAR_HEIGHT) };
+  for (const t of tabs) {
+    try { t.view.setBounds(b); } catch (_) { /* ignore */ }
   }
 }
 
@@ -222,66 +481,122 @@ function setOverlay(on) {
   updateBounds();
 }
 
-function navigate(input) {
+// 由主进程主动收起面板（新建/切换标签、地址栏导航、打开小游戏时），避免遮罩状态与视图可见性错位
+function resetOverlay() {
+  if (!overlayActive) return;
+  overlayActive = false;
+  updateBounds();
+  broadcast('ui:overlay-reset');
+}
+
+// ---------- 缩放 / 全屏 ----------
+function applyZoom(tab) {
+  try { tab.wc.setZoomFactor(tab.zoom || 1); } catch (_) { /* ignore */ }
+}
+function nearestZoomIndex(z) {
+  let best = 0, diff = Infinity;
+  ZOOM_LEVELS.forEach((v, i) => { const d = Math.abs(v - z); if (d < diff) { diff = d; best = i; } });
+  return best;
+}
+function setTabZoom(tab, z) {
+  if (!tab) return;
+  const factor = Math.min(5, Math.max(0.25, Math.round(Number(z) * 100) / 100 || 1));
+  tab.zoom = factor;
+  applyZoom(tab);
+  notifyZoom();
+  notifyNav();
+}
+function zoomBy(tab, dir) {
+  if (!tab) return;
+  const i = nearestZoomIndex(tab.zoom || 1);
+  const nextIdx = Math.min(ZOOM_LEVELS.length - 1, Math.max(0, i + dir));
+  setTabZoom(tab, ZOOM_LEVELS[nextIdx]);
+}
+function toggleFullscreen() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setFullScreen(!mainWindow.isFullScreen());
+}
+function notifyFullscreen() {
+  const on = !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen());
+  broadcast('ui:fullscreen', { fullscreen: on });
+}
+function notifyZoom() {
   const tab = getActive();
-  if (!tab || !input) return;
-  const cfg = getConfig();
-  // 主页设为新标签页时，加载内嵌模板而非 about:newtab
-  if (input === 'about:newtab') {
-    const engine = getEngine(cfg.defaultSearchEngine);
-    tab.view.webContents.loadURL(buildNewTabDataURL({
-      shortcuts: cfg.shortcuts, engineUrl: engine.url,
-      locale: cfg.language, theme: cfg.theme,
-    }));
+  broadcast('ui:zoom', { zoom: tab ? tab.zoom : 1, percent: Math.round((tab ? tab.zoom : 1) * 100), fullscreen: !!(mainWindow && mainWindow.isFullScreen()) });
+}
+
+function reloadTab(t) {
+  if (!t || !t.wc || t.wc.isDestroyed()) return;
+  if (t.error) {
+    const u = t.errorUrl || t.url;
+    t.error = false;
+    if (isGameCode(u) || u === GAME_URL) { loadGame(t); return; }
+    if (!u || u === 'about:newtab') { loadNewTab(t); notifyTabs(); notifyNav(); return; }
+    safeLoadURL(t.wc, u);
     return;
   }
-  const target = buildSearchURL(input, cfg.defaultSearchEngine);
-  if (target) tab.view.webContents.loadURL(target);
+  try { t.wc.reload(); } catch (_) { /* ignore */ }
+}
+
+function navigate(input) {
+  const raw = String(input == null ? '' : input).trim();
+  if (!raw) return;
+  const tab = getActive();
+  if (!tab) return;
+  resetOverlay();
+  if (isGameCode(raw)) { loadGame(tab); return; }
+  if (raw === 'about:newtab') { loadNewTab(tab); notifyTabs(); notifyNav(); return; }
+  if (/^goexplorer:\/\/game\/?$/i.test(raw)) { loadGame(tab); return; }
+  const target = normalizeTarget(raw);
+  if (!target) return;
+  tab.isNewTab = false;
+  safeLoadURL(tab.wc, target);
 }
 
 // ---------- 通知渲染进程 ----------
 function notifyTabs() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents.send('tabs:state', {
-    tabs: tabs.map((t) => ({ id: t.id, title: t.title, url: t.url, loading: t.loading, favicon: t.favicon })),
-    activeId,
-  });
+  broadcastTabs();
 }
 
 function notifyNav() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const tab = getActive();
   if (!tab) return;
-  const wc = tab.view.webContents;
+  const wc = tab.wc;
+  let canBack = false, canForward = false;
+  try { canBack = canGo(wc, 'canGoBack'); canForward = canGo(wc, 'canGoForward'); } catch (_) {}
   mainWindow.webContents.send('nav:state', {
     id: tab.id,
     url: tab.url,
     title: tab.title,
     loading: tab.loading,
-    canBack: canGo(wc, 'canGoBack'),
-    canForward: canGo(wc, 'canGoForward'),
+    canBack,
+    canForward,
+    zoom: tab.zoom || 1,
+    fullscreen: !!(mainWindow && mainWindow.isFullScreen()),
+    bookmarked: /^https?:/i.test(tab.url) ? !!bookmarks.find(tab.url) : false,
   });
 }
 
 // ---------- 右键菜单 ----------
-function showContextMenu(view, params) {
-  const targetUrl = params.linkURL || params.srcURL || params.pageURL;
+function showContextMenu(tab, params) {
+  const wc = tab.wc;
   const template = [
-    { label: i18n.t('menu.context.back'), enabled: canGo(view.webContents, 'canGoBack'), click: () => view.webContents.goBack() },
-    { label: i18n.t('menu.context.forward'), enabled: canGo(view.webContents, 'canGoForward'), click: () => view.webContents.goForward() },
-    { label: i18n.t('menu.context.reload'), click: () => view.webContents.reload() },
+    { label: i18n.t('menu.context.back'), enabled: canGo(wc, 'canGoBack'), click: () => wc.goBack() },
+    { label: i18n.t('menu.context.forward'), enabled: canGo(wc, 'canGoForward'), click: () => wc.goForward() },
+    { label: i18n.t('menu.context.reload'), click: () => wc.reload() },
     { type: 'separator' },
   ];
   if (params.linkURL) {
     template.push({ label: i18n.t('menu.context.openNewTab'), click: () => createTab(params.linkURL) });
     template.push({ label: i18n.t('menu.context.copyLink'), click: () => clipboardWriteText(params.linkURL) });
   }
-  // 长按/右键图片：图片另存为、复制图片地址、新标签打开
   if (params.mediaType === 'image' && params.srcURL) {
     template.push({ type: 'separator' });
     template.push({
       label: i18n.t('menu.context.saveImage'),
-      click: () => requestSave(params.srcURL, view.webContents).catch(reportDownloadError),
+      click: () => requestSave(params.srcURL, wc).catch(reportDownloadError),
     });
     template.push({ label: i18n.t('menu.context.copyImageUrl'), click: () => clipboardWriteText(params.srcURL) });
     template.push({ label: i18n.t('menu.context.openImageNewTab'), click: () => createTab(params.srcURL) });
@@ -294,7 +609,18 @@ function showContextMenu(view, params) {
     });
   }
   template.push({ type: 'separator' });
-  template.push({ label: i18n.t('menu.context.inspect'), click: () => view.webContents.openDevTools({ mode: 'detach' }) });
+  if (/^https?:/i.test(tab.url)) {
+    const added = !!bookmarks.find(tab.url);
+    template.push({
+      label: added ? i18n.t('menu.context.removeBookmark') : i18n.t('menu.context.addBookmark'),
+      click: () => {
+        if (added) { const b = bookmarks.find(tab.url); if (b) { bookmarks.remove(b.id); broadcastBookmarks(); notifyNav(); } }
+        else { bookmarks.add(tab.url, tab.title); broadcastBookmarks(); notifyNav(); }
+      },
+    });
+    template.push({ type: 'separator' });
+  }
+  template.push({ label: i18n.t('menu.context.inspect'), click: () => wc.openDevTools({ mode: 'detach' }) });
   Menu.buildFromTemplate(template).popup();
 }
 
@@ -302,11 +628,7 @@ function clipboardWriteText(text) {
   clipboard.writeText(text);
 }
 
-// 统一下载入口：所有来源都走浏览器自己的下载面板（Go 服务 + 列表记录），
-// 绝不再调用 webContents.downloadURL（那会退回系统“另存为”对话框）。
-// - http(s):  Go 分块并行下载
-// - data:    主进程解码后交给 Go 内联保存
-// - blob:    通过页面脚本读成 base64 后交给 Go 内联保存
+// ---------- 下载 ----------
 const MIME_EXT = {
   'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg', 'image/pjpeg': '.jpg',
   'image/gif': '.gif', 'image/webp': '.webp', 'image/svg+xml': '.svg', 'image/bmp': '.bmp',
@@ -357,7 +679,7 @@ function readBlobAsBase64(wc, blobUrl) {
 
 async function createDownload(url, filename, wc, opts = {}) {
   if (!url) throw new Error('无效的下载地址');
-  const src = wc || getActive()?.view.webContents;
+  const src = wc || getActive()?.wc;
   if (wc && wc.isDestroyed && wc.isDestroyed()) throw new Error('原页面已关闭，请重新另存为');
   const saveDir = opts.dir || undefined;
   let task;
@@ -377,7 +699,7 @@ async function createDownload(url, filename, wc, opts = {}) {
   } else {
     throw new Error('不支持的链接类型');
   }
-  mainWindow?.webContents.send('download:changed');
+  broadcast('download:changed');
   if (opts.openAfter) openWhenDone(task);
   return task;
 }
@@ -389,7 +711,7 @@ function openWhenDone(task) {
   if (task.status === 'completed') { openIt(task.savePath); return; }
   let tries = 0;
   const timer = setInterval(async () => {
-    if (++tries > 1200) { clearInterval(timer); return; } // ~10 分钟后放弃
+    if (++tries > 1200) { clearInterval(timer); return; }
     try {
       const cur = await downloads.get(task.id);
       if (cur.status === 'completed') { clearInterval(timer); openIt(cur.savePath); }
@@ -398,7 +720,28 @@ function openWhenDone(task) {
   }, 500);
 }
 
-// 建议文件名（仅用于展示 / 另存为对话框默认名）
+// 打开下载记录 / 任务对应的文件；文件已不存在时回退为打开所在文件夹
+async function openDownloadTarget(id) {
+  let savePath = '';
+  try {
+    const cur = await downloads.get(id);
+    savePath = cur && cur.savePath;
+  } catch (_) { /* 可能已不在当前任务里，查历史 */ }
+  if (!savePath) {
+    try {
+      const hist = await downloads.history();
+      const rec = (hist || []).find((r) => r.id === id);
+      if (rec) savePath = rec.savePath;
+    } catch (_) { /* ignore */ }
+  }
+  if (savePath) {
+    try {
+      if (fs.existsSync(savePath)) { const err = await shell.openPath(savePath); return { ok: !err, error: err || '' }; }
+    } catch (_) { /* ignore */ }
+  }
+  try { return await downloads.open(id); } catch (e) { return { ok: false, error: e.message }; }
+}
+
 async function suggestFilename(url, wc) {
   if (/^data:/i.test(url)) {
     const p = parseDataURL(url);
@@ -440,22 +783,61 @@ function reportDownloadError(err) {
 // ---------- 快捷键 ----------
 function attachInputShortcuts(contents) {
   contents.on('before-input-event', (event, input) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (input.type !== 'keyDown') return;
     const mod = input.control || input.meta;
-    const key = (input.key || '').toLowerCase();
-    if (!mod && !input.alt) return;
-    if (mod && key === 't') { createTab(); event.preventDefault(); }
-    else if (mod && key === 'w') { if (activeId) closeTab(activeId); event.preventDefault(); }
-    else if (mod && key === 'l') { mainWindow?.webContents.send('ui:focus-address'); event.preventDefault(); }
-    else if (mod && key === 'r') { getActive()?.view.webContents.reload(); event.preventDefault(); }
-    else if (mod && key === 'home') { navigate(getConfig().homepage); event.preventDefault(); }
-    else if (input.alt && input.key === 'ArrowLeft') { getActive()?.view.webContents.goBack(); event.preventDefault(); }
-    else if (input.alt && input.key === 'ArrowRight') { getActive()?.view.webContents.goForward(); event.preventDefault(); }
+    const key = String(input.key || '');
+    const lower = key.toLowerCase();
+    const active = getActive();
+
+    // 全屏
+    if (key === 'F11' && !mod && !input.alt && !input.shift) {
+      event.preventDefault(); toggleFullscreen(); return;
+    }
+    if (key === 'Escape' && mainWindow.isFullScreen() && !mod) {
+      event.preventDefault(); mainWindow.setFullScreen(false); return;
+    }
+    if (key === 'F5' || (mod && lower === 'r')) {
+      if (active) active.wc.reload();
+      event.preventDefault(); return;
+    }
+    if (mod && !input.alt && lower === 't') { createTab(); event.preventDefault(); return; }
+    if (mod && !input.alt && lower === 'w') { if (activeId) closeTab(activeId); event.preventDefault(); return; }
+    if (mod && !input.alt && lower === 'l') { broadcast('ui:focus-address'); event.preventDefault(); return; }
+    if (mod && !input.alt && lower === 'd') {
+      if (active && /^https?:/i.test(active.url)) {
+        const added = bookmarks.add(active.url, active.title);
+        if (added && added.ok) { broadcastBookmarks(); notifyNav(); }
+      }
+      event.preventDefault(); return;
+    }
+    if (mod && !input.alt && (key === '=' || key === '+' || key === 'Add')) { zoomBy(active, 1); event.preventDefault(); return; }
+    if (mod && !input.alt && (key === '-' || key === '_' || key === 'Subtract')) { zoomBy(active, -1); event.preventDefault(); return; }
+    if (mod && !input.alt && (key === '0' || key === 'Numpad0')) { setTabZoom(active, 1); event.preventDefault(); return; }
+    if (mod && !input.alt && lower === 'home') { navigate(getConfig().homepage); event.preventDefault(); return; }
+    if (mod && !input.alt && !input.shift && /^[1-8]$/.test(key)) {
+      const t = tabs[Number(key) - 1]; if (t) switchTab(t.id);
+      event.preventDefault(); return;
+    }
+    if (mod && !input.alt && key === '9') {
+      const t = tabs[tabs.length - 1]; if (t) switchTab(t.id);
+      event.preventDefault(); return;
+    }
+    if (mod && key === 'Tab') {
+      if (tabs.length > 1) {
+        const i = tabs.findIndex((t) => t.id === activeId);
+        const n = (i + (input.shift ? -1 : 1) + tabs.length) % tabs.length;
+        switchTab(tabs[n].id);
+      }
+      event.preventDefault(); return;
+    }
+    if (input.alt && !mod && key === 'ArrowLeft') { if (active) active.wc.goBack(); event.preventDefault(); return; }
+    if (input.alt && !mod && key === 'ArrowRight') { if (active) active.wc.goForward(); event.preventDefault(); return; }
   });
 }
 
 // ---------- 下载拦截 ----------
 function setupDownloadInterceptor() {
-  // 网页触发的一切下载（<a download>、附件响应、图片等）都拦截下来，统一走浏览器下载面板
   session.defaultSession.on('will-download', (event, item, webContents) => {
     const url = item.getURL();
     const filename = item.getFilename();
@@ -467,9 +849,66 @@ function setupDownloadInterceptor() {
   });
 }
 
+// ---------- 清除浏览数据 ----------
+function cutoffForRange(range) {
+  const now = Date.now();
+  switch (range) {
+    case 'hour': return now - 3600 * 1000;
+    case 'day': return now - 24 * 3600 * 1000;
+    case 'week': return now - 7 * 24 * 3600 * 1000;
+    default: return 0; // 全部时间
+  }
+}
+
+async function clearBrowsingData(opts) {
+  const o = opts || {};
+  const range = o.range || 'all';
+  const cutoff = cutoffForRange(range);
+  const en = i18n.getLocale() === 'en-US';
+  const labels = [];
+  if (o.history) labels.push(en ? 'Browsing history' : '浏览历史记录');
+  if (o.downloads) labels.push(en ? 'Download history' : '下载记录');
+  if (o.bookmarks) labels.push(en ? 'Bookmarks' : '收藏夹');
+  if (o.cookies) labels.push(en ? 'Cookies and site data' : 'Cookie 和站点数据');
+  if (o.cache) labels.push(en ? 'Cached files' : '缓存的图片和文件');
+  if (!labels.length) return { ok: false, canceled: true, empty: true };
+
+  const res = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    buttons: [i18n.t('privacy.clearBtn'), i18n.t('common.cancel')],
+    defaultId: 1,
+    cancelId: 1,
+    title: i18n.t('privacy.title'),
+    message: i18n.t('privacy.confirmTitle'),
+    detail: labels.map((x) => '· ' + x).join('\n') + (range === 'all'
+      ? (en ? '\n\nTime range: All time' : '\n\n时间范围：全部时间')
+      : (en ? '\n\nOnly history / downloads in the selected time range are cleared (cookies and cache are always cleared in full).' : '\n\n仅清除所选时间范围内的历史与下载记录（Cookie 与缓存始终全部清除）。')),
+  });
+  if (res.response !== 0) return { ok: false, canceled: true };
+
+  const counts = {};
+  if (o.history) counts.history = history.clearRange(cutoff);
+  if (o.downloads) {
+    try { const r = await downloads.clearHistory(cutoff); counts.downloads = (r && r.removed) || 0; } catch (_) { counts.downloads = 0; }
+  }
+  if (o.bookmarks) counts.bookmarks = bookmarks.clear();
+  if (o.cookies) {
+    try {
+      await session.defaultSession.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'websql', 'cachestorage', 'serviceworkers', 'shadercache', 'filesystem', 'appcache'] });
+      counts.cookies = true;
+    } catch (_) { counts.cookies = false; }
+  }
+  if (o.cache) {
+    try { await session.defaultSession.clearCache(); counts.cache = true; } catch (_) { counts.cache = false; }
+  }
+  broadcastHistory(); broadcastBookmarks(); broadcast('download:changed');
+  notifyNav();
+  return { ok: true, counts };
+}
+
 // ---------- IPC ----------
 function registerIPC() {
-  // UI 遮罩状态（用于隐藏原生 BrowserView）
+  // UI 遮罩状态（用于隐藏原生网页视图）
   ipcMain.on('ui:overlay', (_e, on) => setOverlay(on));
 
   // 窗口控制
@@ -479,20 +918,40 @@ function registerIPC() {
     mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize();
   });
   ipcMain.on('app:close', () => mainWindow?.close());
+  ipcMain.on('window:toggle-fullscreen', () => toggleFullscreen());
+  ipcMain.handle('window:state', () => ({ fullscreen: !!(mainWindow && mainWindow.isFullScreen()), maximized: !!(mainWindow && mainWindow.isMaximized()) }));
+
+  // 缩放
+  ipcMain.handle('zoom:get', () => { const t = getActive(); return { zoom: t ? t.zoom : 1, percent: Math.round((t ? t.zoom : 1) * 100), fullscreen: !!(mainWindow && mainWindow.isFullScreen()) }; });
+  ipcMain.on('zoom:set', (_e, action) => {
+    const tab = getActive();
+    if (!tab) return;
+    if (action === 'in') zoomBy(tab, 1);
+    else if (action === 'out') zoomBy(tab, -1);
+    else if (action === 'reset') setTabZoom(tab, 1);
+    else if (typeof action === 'number' && isFinite(action)) setTabZoom(tab, action);
+  });
 
   // 标签
   ipcMain.on('tab:new', (_e, url) => createTab(url));
   ipcMain.on('tab:close', (_e, id) => closeTab(id));
-  ipcMain.on('tab:switch', (_e, id) => switchTab(id));
+  ipcMain.on('tab:switch', (_e, id) => { resetOverlay(); switchTab(id); });
   ipcMain.handle('tabs:list', () => tabs.map((t) => ({ id: t.id, title: t.title, url: t.url, loading: t.loading, favicon: t.favicon })));
 
   // 导航
   ipcMain.on('nav:go', (_e, input) => navigate(input));
-  ipcMain.on('nav:back', () => getActive()?.view.webContents.goBack());
-  ipcMain.on('nav:forward', () => getActive()?.view.webContents.goForward());
-  ipcMain.on('nav:reload', () => getActive()?.view.webContents.reload());
-  ipcMain.on('nav:stop', () => getActive()?.view.webContents.stop());
+  ipcMain.on('nav:back', () => { const t = getActive(); if (t) try { t.wc.goBack(); } catch (_) {} });
+  ipcMain.on('nav:forward', () => { const t = getActive(); if (t) try { t.wc.goForward(); } catch (_) {} });
+  ipcMain.on('nav:reload', () => reloadTab(getActive()));
+  ipcMain.on('page:retry', (e) => {
+    const tab = tabs.find((t) => t.wc && !t.wc.isDestroyed() && t.wc.id === e.sender.id);
+    if (tab) reloadTab(tab);
+  });
+  ipcMain.on('nav:stop', () => { const t = getActive(); if (t) try { t.wc.stop(); } catch (_) {} });
   ipcMain.on('nav:home', () => navigate(getConfig().homepage));
+
+  // 彩蛋小游戏：新标签页搜索框输入口令时由渲染进程触发
+  ipcMain.on('game:open', () => { const t = getActive(); if (t) { resetOverlay(); loadGame(t); } });
 
   // 配置 / 搜索引擎
   ipcMain.handle('config:get', () => getConfig());
@@ -522,7 +981,49 @@ function registerIPC() {
   ipcMain.handle('update:state', () => updater.getState());
   ipcMain.handle('search:default', () => getConfig().defaultSearchEngine || DEFAULT_ENGINE_ID);
 
-  // 关于页：当前版本内嵌内核信息（均为 Chromium 内嵌内核，按 variant.json 区分架构/版本）
+  // 收藏夹
+  ipcMain.handle('bookmarks:list', (_e, query) => bookmarks.list(query));
+  ipcMain.handle('bookmarks:add', (_e, url, title) => {
+    const res = bookmarks.add(url, title);
+    if (res && res.ok) broadcastBookmarks();
+    notifyNav();
+    return res;
+  });
+  ipcMain.handle('bookmarks:remove', (_e, id) => {
+    const ok = bookmarks.remove(id);
+    if (ok) broadcastBookmarks();
+    notifyNav();
+    return { ok };
+  });
+  ipcMain.handle('bookmarks:update', (_e, id, patch) => {
+    const item = bookmarks.update(id, patch);
+    if (item) broadcastBookmarks();
+    return item;
+  });
+  ipcMain.handle('bookmarks:clear', () => {
+    const n = bookmarks.clear();
+    broadcastBookmarks(); notifyNav();
+    return { ok: true, removed: n };
+  });
+  ipcMain.handle('bookmarks:current', () => {
+    const t = getActive();
+    return t ? { url: t.url, title: t.title, bookmarked: !!bookmarks.find(t.url) } : null;
+  });
+
+  // 历史记录
+  ipcMain.handle('history:list', (_e, query, limit) => history.list(query, limit));
+  ipcMain.handle('history:remove', (_e, id) => {
+    const ok = history.remove(id);
+    if (ok) broadcastHistory();
+    return { ok };
+  });
+  ipcMain.handle('history:clear', () => {
+    const n = history.clearRange(0);
+    broadcastHistory();
+    return { ok: true, removed: n };
+  });
+
+  // 关于页：当前版本内嵌内核信息
   ipcMain.handle('kernel:info', () => {
     const arch = VARIANT.arch === 'ia32' ? 'x86' : (VARIANT.arch || process.arch || 'x64');
     const editionZh = VARIANT.platform === 'win-x86' ? '轻量版 x86'
@@ -540,12 +1041,8 @@ function registerIPC() {
   });
 
   // 剪贴板（下载面板自动粘贴链接）
-  ipcMain.handle('clipboard:read', () => {
-    try { return clipboard.readText(); } catch (_) { return ''; }
-  });
-  ipcMain.on('clipboard:write', (_e, text) => {
-    try { clipboard.writeText(String(text == null ? '' : text)); } catch (_) {}
-  });
+  ipcMain.handle('clipboard:read', () => { try { return clipboard.readText(); } catch (_) { return ''; } });
+  ipcMain.on('clipboard:write', (_e, text) => { try { clipboard.writeText(String(text == null ? '' : text)); } catch (_) {} });
 
   // 插件（商店 / 运行时 / 设置）
   ipcMain.handle('plugins:runtime', () => plugins.getRuntime());
@@ -571,6 +1068,13 @@ function registerIPC() {
 
   // 下载
   ipcMain.handle('download:list', () => downloads.list().catch(() => []));
+  ipcMain.handle('download:history', () => downloads.history().catch(() => []));
+  ipcMain.handle('download:history-remove', async (_e, id) => {
+    try { const r = await downloads.removeHistory(id); broadcast('download:changed'); return r; } catch (err) { return { ok: false, error: err.message }; }
+  });
+  ipcMain.handle('download:history-clear', async (_e, beforeMs) => {
+    try { const r = await downloads.clearHistory(beforeMs || 0); broadcast('download:changed'); return r; } catch (err) { return { ok: false, error: err.message }; }
+  });
   ipcMain.handle('download:start', (_e, url) => createDownload(url));
   // 「打开 / 另存为 / 保存」选择
   ipcMain.handle('download:save-choice', async (_e, choice) => {
@@ -581,14 +1085,11 @@ function registerIPC() {
     let filename = req.filename || undefined;
     let openAfter = false;
     if (choice === 'open') {
-      // 打开：存到默认下载目录，完成后用系统默认程序打开
       dir = getConfig().downloadDir;
       openAfter = true;
     } else if (choice === 'save') {
-      // 保存：直接存到系统「下载」文件夹
       dir = app.getPath('downloads');
     } else if (choice === 'saveAs') {
-      // 另存为：弹系统保存对话框自选位置（含文件名）
       const defName = req.filename || 'download';
       const res = await dialog.showSaveDialog(mainWindow, {
         title: i18n.t('download.saveDialogTitle'),
@@ -611,8 +1112,17 @@ function registerIPC() {
   ipcMain.handle('download:pause', (_e, id) => downloads.pause(id));
   ipcMain.handle('download:resume', (_e, id) => downloads.resume(id));
   ipcMain.handle('download:cancel', (_e, id) => downloads.cancel(id));
-  ipcMain.handle('download:open', (_e, id) => downloads.open(id));
+  ipcMain.handle('download:open', (_e, id) => openDownloadTarget(id));
   ipcMain.handle('download:config', () => downloads.getConfig().catch(() => null));
+
+  // 清除浏览数据
+  ipcMain.handle('privacy:clear', (_e, opts) => clearBrowsingData(opts));
+  ipcMain.handle('privacy:stats', async () => {
+    const hCount = history.list('').length;
+    let dCount = 0;
+    try { dCount = (await downloads.history()).length; } catch (_) {}
+    return { history: hCount, downloads: dCount, bookmarks: bookmarks.list('').length };
+  });
 
   // 系统
   ipcMain.on('shell:open-external', (_e, url) => shell.openExternal(url));
@@ -627,6 +1137,12 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
+  app.on('child-process-gone', (_e, details) => {
+    if (!details) return;
+    if (details.type === 'GPU' || details.type === 'Utility') {
+      console.warn('[进程] 子进程退出:', details.type, details.reason, details.exitCode);
+    }
+  });
   app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
@@ -639,12 +1155,13 @@ if (!gotLock) {
       app.setAppUserModelId('com.goexplorer.app');
     }
     Menu.setApplicationMenu(null);
+    setupContentsHooks();
     registerIPC();
     await downloads.start();
     plugins.init({
       getUserData: () => app.getPath('userData'),
-      onChange: (rt) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('plugins:changed', rt); },
-      onSettings: (ev) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('plugins:settings', ev); },
+      onChange: (rt) => broadcast('plugins:changed', rt),
+      onSettings: (ev) => broadcast('plugins:settings', ev),
     });
     createWindow();
     updater.init({ getWin: () => mainWindow });
@@ -662,7 +1179,7 @@ if (!gotLock) {
         clipboard,
       }).catch((err) => { console.error('[demo] 录制失败:', err); app.quit(); });
     }
-    // 自动化 UI 测试钩子（仅显式设置环境变量时生效）：在界面渲染进程里执行指定脚本并截图
+    // 自动化 UI 测试钩子（仅显式设置环境变量时生效）
     if (process.env.GOEXPLORER_UI_TEST_SCRIPT) {
       setTimeout(async () => {
         try {
@@ -672,7 +1189,7 @@ if (!gotLock) {
           try {
             const at = getActive();
             if (at) {
-              const page = await at.view.webContents.executeJavaScript('({ title: document.title, filter: getComputedStyle(document.documentElement).filter, bg: getComputedStyle(document.documentElement).backgroundColor, imgFilter: (document.querySelector("img") ? getComputedStyle(document.querySelector("img")).filter : "") })');
+              const page = await at.wc.executeJavaScript('({ title: document.title, filter: getComputedStyle(document.documentElement).filter, bg: getComputedStyle(document.documentElement).backgroundColor, imgFilter: (document.querySelector("img") ? getComputedStyle(document.querySelector("img")).filter : "") })');
               console.log('[ui-test] PAGE ' + JSON.stringify(page));
             }
           } catch (_) { /* ignore */ }
@@ -695,7 +1212,7 @@ if (!gotLock) {
     });
   });
 
-  app.on('before-quit', () => downloads.stop());
+  app.on('before-quit', () => { try { downloads.stop(); } catch (_) {} });
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });

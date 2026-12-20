@@ -24,11 +24,13 @@ import (
 
 // Manager 管理所有下载任务
 type Manager struct {
-	mu        sync.RWMutex
-	downloads map[string]*Download
-	cfg       Config
-	metaDir   string
-	client    *http.Client
+	mu          sync.RWMutex
+	downloads   map[string]*Download
+	history     []HistoryEntry
+	historyPath string
+	cfg         Config
+	metaDir     string
+	client      *http.Client
 }
 
 // NewManager 创建下载管理器，并加载历史（断点续传）任务
@@ -47,9 +49,10 @@ func NewManager(cfg Config) (*Manager, error) {
 	}
 
 	m := &Manager{
-		downloads: make(map[string]*Download),
-		cfg:       cfg,
-		metaDir:   metaDir,
+		downloads:   make(map[string]*Download),
+		historyPath: filepath.Join(metaDir, "history.json"),
+		cfg:         cfg,
+		metaDir:     metaDir,
 		client: &http.Client{
 			Transport: &http.Transport{
 				MaxIdleConnsPerHost: 32,
@@ -58,7 +61,109 @@ func NewManager(cfg Config) (*Manager, error) {
 		},
 	}
 	m.loadHistory()
+	m.loadDownloadHistory()
 	return m, nil
+}
+
+// ---------- 下载记录（历史） ----------
+
+func (m *Manager) loadDownloadHistory() {
+	data, err := os.ReadFile(m.historyPath)
+	if err != nil {
+		return
+	}
+	var list []HistoryEntry
+	if json.Unmarshal(data, &list) == nil {
+		m.history = list
+	}
+}
+
+func (m *Manager) persistHistoryLocked() {
+	data, err := json.Marshal(m.history)
+	if err != nil {
+		return
+	}
+	tmp := m.historyPath + ".tmp"
+	if err := os.WriteFile(tmp, data, 0644); err == nil {
+		_ = os.Rename(tmp, m.historyPath)
+	}
+}
+
+// recordHistory 写入/更新一条下载记录（同一任务 ID 覆盖），落盘持久化
+func (m *Manager) recordHistory(d *Download, status DownloadStatus, errMsg string) {
+	d.mu.Lock()
+	entry := HistoryEntry{
+		ID: d.ID, URL: d.URL, Filename: d.Filename, SavePath: d.SavePath,
+		TotalSize: d.TotalSize, Status: status, Error: errMsg, CreatedAt: d.CreatedAt,
+	}
+	if d.CompletedAt != nil {
+		entry.CompletedAt = *d.CompletedAt
+	} else {
+		entry.CompletedAt = time.Now()
+	}
+	d.mu.Unlock()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.history {
+		if m.history[i].ID == entry.ID {
+			m.history = append(m.history[:i], m.history[i+1:]...)
+			break
+		}
+	}
+	m.history = append([]HistoryEntry{entry}, m.history...)
+	if len(m.history) > 1000 {
+		m.history = m.history[:1000]
+	}
+	m.persistHistoryLocked()
+}
+
+// History 返回下载记录（新的在前）
+func (m *Manager) History() []HistoryEntry {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]HistoryEntry, len(m.history))
+	copy(out, m.history)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CompletedAt.After(out[j].CompletedAt) })
+	return out
+}
+
+// RemoveHistory 删除单条下载记录
+func (m *Manager) RemoveHistory(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.history {
+		if m.history[i].ID == id {
+			m.history = append(m.history[:i], m.history[i+1:]...)
+			m.persistHistoryLocked()
+			return true
+		}
+	}
+	return false
+}
+
+// ClearHistory 清空下载记录；cutoff>0 时只删除 cutoff 之前的记录
+func (m *Manager) ClearHistory(cutoffMs int64) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cutoffMs <= 0 {
+		n := len(m.history)
+		m.history = nil
+		m.persistHistoryLocked()
+		return n
+	}
+	kept := make([]HistoryEntry, 0, len(m.history))
+	for _, e := range m.history {
+		if e.CompletedAt.UnixMilli() > cutoffMs {
+			kept = append(kept, e)
+		}
+	}
+	n := len(m.history) - len(kept)
+	m.history = kept
+	if n > 0 {
+		m.persistHistoryLocked()
+	}
+	return n
 }
 
 // loadHistory 从磁盘恢复未完成的下载（暂停状态），等待用户手动恢复
@@ -310,6 +415,7 @@ func (m *Manager) CreateInline(rawURL, filename, dataBase64, saveDir string) (*D
 	m.mu.Lock()
 	m.downloads[id] = d
 	m.mu.Unlock()
+	m.recordHistory(d, StatusCompleted, "")
 	log.Printf("[内联保存] %s (%d 字节)", d.Filename, len(data))
 	return d, nil
 }
@@ -383,6 +489,7 @@ func (m *Manager) run(d *Download) {
 	d.CompletedAt = &now
 	d.Speed = 0
 	d.mu.Unlock()
+	m.recordHistory(d, StatusCompleted, "")
 	log.Printf("[下载完成] %s", d.Filename)
 }
 
@@ -490,6 +597,7 @@ func (m *Manager) fail(d *Download, err error) {
 	d.Status = StatusError
 	d.Error = err.Error()
 	d.mu.Unlock()
+	m.recordHistory(d, StatusError, err.Error())
 	log.Printf("[下载失败] %s: %v", d.Filename, err)
 }
 
@@ -548,6 +656,7 @@ func (m *Manager) Cancel(id string) error {
 	d.mu.Unlock()
 	_ = os.Remove(d.tmpPath)
 	_ = os.Remove(d.metaPath)
+	m.recordHistory(d, StatusCanceled, "")
 	return nil
 }
 

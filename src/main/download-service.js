@@ -185,6 +185,12 @@ class DownloadService {
   resume(id) { return this.api(`/api/downloads/${id}/resume`, { method: 'POST' }); }
   cancel(id) { return this.api(`/api/downloads/${id}`, { method: 'DELETE' }); }
   open(id) { return this.api(`/api/downloads/${id}/open`, { method: 'POST' }); }
+  history() { return this.api('/api/history'); }
+  removeHistory(id) { return this.api(`/api/history/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
+  clearHistory(beforeMs) {
+    const q = beforeMs ? `?before=${encodeURIComponent(String(beforeMs))}` : '';
+    return this.api(`/api/history${q}`, { method: 'DELETE' });
+  }
   getConfig() { return this.api('/api/config'); }
   setConfig(cfg) {
     return this.api('/api/config', { method: 'PUT', body: JSON.stringify(cfg) });

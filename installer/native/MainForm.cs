@@ -11,6 +11,7 @@ using System.Windows.Forms;
 
 namespace GoExplorerSetup
 {
+    // Go Explorer 安装向导：与浏览器一致的浅色简约界面（560×457 圆角无边框窗口）
     public class MainForm : Form
     {
         // ---------- 状态 ----------
@@ -26,29 +27,41 @@ namespace GoExplorerSetup
         string resultDir = "";
         string resultExe = "";
         string uninstallDir = "";
+        string resultLabel = "";
+        string cmdDir = "";
+        string installDir = "";
         bool busy;
         bool uninstallMode;
         bool applying;
         bool closingAuto;
+        string lastError = "";
 
-        // ---------- 控件 ----------
-        FlatButton btnLang, btnMin, btnClose, btnAction, btnBrowse, btnRefresh, btnDone, btnCancel, btnRetry, btnPBack;
-        TabsBar tabs;
-        CardPanel pageInstall, pageProgress, pageDone, pageUninstall;
-        VariantCard[] cards = new VariantCard[0];
+        // ---------- 标题栏 ----------
+        CapButton btnLang, btnMin, btnClose;
+        SegmentTabs tabs;
+
+        // ---------- 页面 ----------
+        BufferedPanel pageInstall, pageProgress, pageDone, pageUninstall;
+        ChoiceRow[] cards = new ChoiceRow[0];
         Label lblChoose, lblOffline, lblSrc, lblSrcHint, lblDir, lblInfo, lblStatus;
-        ComboBox cmbSource;
-        TextBox txtDir;
-        NiceCheck chkDesktop, chkStart, chkLaunch;
+        SelectBox cmbSource;
+        RoundInput txtDir;
+        CheckBox2 chkDesktop, chkStart, chkLaunch;
+        RoundButton btnAction, btnBrowse;
 
         Label lblPTitle, lblPSub, lblPct, lblPDetail, lblPSteps, lblPErr;
-        ProgressEx prog;
+        ThinBar prog;
+        RoundButton btnCancel, btnRetry, btnPBack;
 
         Label lblDTitle, lblDPath;
-        DoneBadge badge;
+        Badge badge;
+        RoundButton btnDone;
 
         Label lblUTitle, lblUSub, lblUEmpty;
         Panel listPanel;
+        RoundButton btnRefresh;
+
+        Font fBig = T.F(40f, true);
 
         // ---------- 运行期 ----------
         Thread worker;
@@ -56,17 +69,12 @@ namespace GoExplorerSetup
         volatile ProgressInfo lastProgress;
         Timer uiTimer;
         int animVal = 8, animDir = 1;
-        string lastError = "";
 
         // ---------- 测试钩子 ----------
         string shotRoot = "";
         string autoMode = "";
         bool capturedProg, capturedExtract;
 
-        [DllImport("gdi32.dll")]
-        static extern IntPtr CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);
-        [DllImport("user32.dll")]
-        static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
         [DllImport("user32.dll")]
         static extern bool ReleaseCapture();
         [DllImport("user32.dll")]
@@ -118,15 +126,16 @@ namespace GoExplorerSetup
             Text = "Go Explorer Setup";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(720, 600);
+            ClientSize = new Size(T.P(T.CW), T.P(T.TitleH + T.CH));
             DoubleBuffered = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            BackColor = T.BgBottom;
+            BackColor = Color.White;
             Font = T.FSmall;
             KeyPreview = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
 
             BuildUi();
+            ScaleTree(this);
             ApplyTexts();
             ShowPage("install");
 
@@ -142,10 +151,19 @@ namespace GoExplorerSetup
             Shown += delegate { StartTestHarness(); };
         }
 
-        string cmdDir = "";
-        string installDir = "";
-
         // ===================== 构建界面 =====================
+        // 按系统 DPI 统一缩放所有控件的位置与尺寸（逻辑像素 → 物理像素）
+        void ScaleTree(Control root)
+        {
+            if (T.S == 1f) return;
+            foreach (Control c in root.Controls)
+            {
+                c.Location = new Point(T.P(c.Location.X), T.P(c.Location.Y));
+                c.Size = new Size(T.P(c.Width), T.P(c.Height));
+                ScaleTree(c);
+            }
+        }
+
         Label MkLabel(string text, Font f, Color c, int x, int y, int w, int h)
         {
             var l = new Label();
@@ -159,10 +177,10 @@ namespace GoExplorerSetup
             return l;
         }
 
-        FlatButton MkBtn(string text, FlatButton.K kind, int x, int y, int w, int h, Font f)
+        RoundButton MkBtn(string text, RoundButton.Kind kind, int x, int y, int w, int h, Font f)
         {
-            var b = new FlatButton();
-            b.Kind = kind;
+            var b = new RoundButton();
+            b.Style = kind;
             b.Text = text;
             b.Location = new Point(x, y);
             b.Size = new Size(w, h);
@@ -170,10 +188,28 @@ namespace GoExplorerSetup
             return b;
         }
 
+        BufferedPanel MkPage()
+        {
+            var p = new BufferedPanel();
+            p.Location = new Point(0, T.TitleH);
+            p.Size = new Size(T.CW, T.CH);
+            p.Visible = false;
+            Controls.Add(p);
+            return p;
+        }
+
         void BuildUi()
         {
-            // Hero 右上角
-            btnLang = MkBtn("EN", FlatButton.K.Secondary, 596, 28, 56, 28, T.FTiny);
+            int cx = 28;              // 左右边距
+            int cw = T.CW - cx * 2;   // 内容宽度 502
+
+            // ---------- 标题栏：语言 / 最小化 / 关闭 ----------
+            btnLang = new CapButton();
+            btnLang.IsText = true;
+            btnLang.Font = T.FTiny;
+            btnLang.Text = "EN";
+            btnLang.Size = new Size(40, 30);
+            btnLang.Location = new Point(T.CW - 96, 5);
             btnLang.Click += delegate
             {
                 if (busy) return;
@@ -182,90 +218,92 @@ namespace GoExplorerSetup
                 if (page == "uninstall") RefreshUninstallList();
                 Invalidate(true);
             };
-            btnMin = MkBtn("—", FlatButton.K.Ghost, 658, 28, 28, 28, T.FBodyB);
+            btnMin = new CapButton();
+            btnMin.Size = new Size(28, 30);
+            btnMin.Location = new Point(T.CW - 56, 5);
             btnMin.Click += delegate { WindowState = FormWindowState.Minimized; };
-            btnClose = MkBtn("×", FlatButton.K.Ghost, 688, 28, 26, 28, T.FH2);
+            btnClose = new CapButton();
+            btnClose.IsClose = true;
+            btnClose.Size = new Size(28, 30);
+            btnClose.Location = new Point(T.CW - 28, 5);
             btnClose.Click += delegate { Close(); };
             Controls.Add(btnLang); Controls.Add(btnMin); Controls.Add(btnClose);
 
-            // 标签页
-            tabs = new TabsBar();
-            tabs.Location = new Point(28, 92);
-            tabs.Size = new Size(196, 34);
+            // 安装 / 卸载 分段
+            tabs = new SegmentTabs();
+            tabs.Location = new Point(188, 5);
+            tabs.Size = new Size(128, 30);
             tabs.Changed += delegate(int idx)
             {
-                if (busy) return;
+                if (busy) { tabs.SelectedIndex = tab == "uninstall" ? 1 : 0; tabs.Invalidate(); return; }
                 tab = idx == 0 ? "install" : "uninstall";
                 ShowPage(tab);
             };
             Controls.Add(tabs);
 
             // ============ 安装页 ============
-            pageInstall = new CardPanel();
-            pageInstall.Location = new Point(24, 138);
-            pageInstall.Size = new Size(672, 386);
-            Controls.Add(pageInstall);
+            pageInstall = MkPage();
 
-            lblChoose = MkLabel("", T.FH2, T.Ink, 24, 20, 300, 24);
-            lblOffline = MkLabel("", T.FSmallB, T.Primary, 360, 22, 288, 22);
+            lblChoose = MkLabel("", T.F(15f, true), T.Ink, cx, 16, 220, 24);
+            lblOffline = MkLabel("", T.FSmallB, T.Accent, cx + 200, 18, cw - 200, 22);
             lblOffline.TextAlign = ContentAlignment.MiddleRight;
             pageInstall.Controls.Add(lblChoose);
             pageInstall.Controls.Add(lblOffline);
 
-            cards = new VariantCard[variants.Count];
+            cards = new ChoiceRow[variants.Count];
             for (int i = 0; i < variants.Count; i++)
             {
-                var c = new VariantCard();
+                var c = new ChoiceRow();
                 c.Pkg = AppInfo.GetPkg(variants[i]);
                 c.Zh = zh;
-                c.Location = new Point(24 + i * 212, 50);
-                c.Size = new Size(200, 132);
+                c.Location = new Point(cx, 48 + i * 48);
+                c.Size = new Size(cw, 42);
                 c.Selected = variants[i] == selectedVariant;
                 c.Dim = offline != null && variants[i] != offline.Variant;
-                string vid = variants[i];
-                c.Click += delegate
+                c.Picked += delegate(ChoiceRow row)
                 {
                     if (busy || offline != null) return;
-                    selectedVariant = vid;
-                    foreach (var cc in cards) { cc.Selected = cc.Pkg != null && cc.Pkg.Id == vid; cc.Invalidate(); }
+                    selectedVariant = row.Pkg.Id;
+                    foreach (var cc in cards)
+                    {
+                        cc.Selected = cc.Pkg != null && cc.Pkg.Id == selectedVariant;
+                        cc.Invalidate();
+                    }
                 };
                 pageInstall.Controls.Add(c);
                 cards[i] = c;
             }
 
-            lblSrc = MkLabel("", T.FBody, T.Sub, 24, 197, 70, 26);
+            // 下载源
+            lblSrc = MkLabel("", T.FBody, T.Sub, cx, 204, 60, 30);
             lblSrc.TextAlign = ContentAlignment.MiddleLeft;
             pageInstall.Controls.Add(lblSrc);
 
-            cmbSource = new ComboBox();
-            cmbSource.DropDownStyle = ComboBoxStyle.DropDownList;
-            cmbSource.Font = T.FSmall;
-            cmbSource.Location = new Point(94, 198);
-            cmbSource.Size = new Size(250, 26);
-            cmbSource.SelectedIndexChanged += delegate
+            cmbSource = new SelectBox();
+            cmbSource.Location = new Point(90, 204);
+            cmbSource.Size = new Size(240, 30);
+            cmbSource.Changed += delegate(int i)
             {
                 if (applying) return;
-                int i = cmbSource.SelectedIndex;
                 source = i == 1 ? "gitee" : (i == 2 ? "github" : "auto");
             };
             pageInstall.Controls.Add(cmbSource);
 
-            lblSrcHint = MkLabel("", T.FTiny, T.Muted, 356, 196, 292, 32);
+            lblSrcHint = MkLabel("", T.FTiny, T.Muted, 344, 198, 186, 42);
             pageInstall.Controls.Add(lblSrcHint);
 
-            lblDir = MkLabel("", T.FBody, T.Sub, 24, 238, 70, 28);
+            // 安装位置
+            lblDir = MkLabel("", T.FBody, T.Sub, cx, 244, 60, 30);
             lblDir.TextAlign = ContentAlignment.MiddleLeft;
             pageInstall.Controls.Add(lblDir);
 
-            txtDir = new TextBox();
-            txtDir.Font = T.FBody;
-            txtDir.BorderStyle = BorderStyle.FixedSingle;
-            txtDir.Location = new Point(94, 240);
-            txtDir.Size = new Size(440, 26);
+            txtDir = new RoundInput();
+            txtDir.Location = new Point(90, 244);
+            txtDir.Size = new Size(374, 30);
             txtDir.Text = installDir;
             pageInstall.Controls.Add(txtDir);
 
-            btnBrowse = MkBtn("", FlatButton.K.Secondary, 544, 238, 100, 30, T.FSmallB);
+            btnBrowse = MkBtn("", RoundButton.Kind.Secondary, 470, 244, 60, 30, T.FSmall);
             btnBrowse.Click += delegate
             {
                 using (var dlg = new FolderBrowserDialog())
@@ -284,68 +322,67 @@ namespace GoExplorerSetup
             };
             pageInstall.Controls.Add(btnBrowse);
 
-            chkDesktop = new NiceCheck();
+            // 快捷方式
+            chkDesktop = new CheckBox2();
             chkDesktop.Checked = true;
-            chkDesktop.Location = new Point(94, 280);
+            chkDesktop.Location = new Point(90, 286);
             pageInstall.Controls.Add(chkDesktop);
-            chkStart = new NiceCheck();
+            chkStart = new CheckBox2();
             chkStart.Checked = true;
-            chkStart.Location = new Point(330, 280);
+            chkStart.Location = new Point(300, 286);
             pageInstall.Controls.Add(chkStart);
 
-            lblInfo = MkLabel("", T.FTiny, T.Muted, 24, 308, 624, 18);
+            lblInfo = MkLabel("", T.FTiny, T.Muted, 90, 314, cw - 62, 18);
             pageInstall.Controls.Add(lblInfo);
 
-            lblStatus = MkLabel("", T.FSmall, T.Muted, 24, 330, 420, 40);
+            lblStatus = MkLabel("", T.FSmall, T.Muted, cx, 340, 320, 46);
             pageInstall.Controls.Add(lblStatus);
 
-            btnAction = MkBtn("", FlatButton.K.Primary, 452, 322, 196, 44, T.FBtn);
+            btnAction = MkBtn("", RoundButton.Kind.Primary, T.CW - cx - 180, 348, 180, 40, T.FBtn);
             btnAction.Click += delegate { StartInstall(); };
             pageInstall.Controls.Add(btnAction);
 
             // ============ 进度页 ============
-            pageProgress = new CardPanel();
-            pageProgress.Location = new Point(24, 138);
-            pageProgress.Size = new Size(672, 386);
-            pageProgress.Visible = false;
-            Controls.Add(pageProgress);
+            pageProgress = MkPage();
 
-            lblPTitle = MkLabel("", T.FH2, T.Ink, 24, 24, 624, 28);
-            lblPSub = MkLabel("", T.FSmall, T.Sub, 24, 56, 624, 20);
-            lblPct = MkLabel("0%", T.FBig, T.Ink, 0, 88, 672, 64);
+            lblPTitle = MkLabel("", T.F(15f, true), T.Ink, cx, 50, cw, 26);
+            lblPSub = MkLabel("", T.FSmall, T.Sub, cx, 80, cw, 20);
+            lblPct = MkLabel("0%", fBig, T.Ink, 0, 108, T.CW, 66);
             lblPct.TextAlign = ContentAlignment.MiddleCenter;
-            lblPDetail = MkLabel("", T.FSmall, T.Sub, 24, 158, 624, 22);
+            lblPDetail = MkLabel("", T.FSmall, T.Sub, 24, 204, T.CW - 48, 20);
             lblPDetail.TextAlign = ContentAlignment.MiddleCenter;
             lblPDetail.AutoEllipsis = true;
-            prog = new ProgressEx();
-            prog.Location = new Point(56, 194);
-            prog.Size = new Size(560, 10);
-            lblPSteps = MkLabel("", T.FSmall, T.Muted, 24, 222, 624, 22);
+            prog = new ThinBar();
+            prog.Location = new Point(70, 190);
+            prog.Size = new Size(T.CW - 140, 6);
+            lblPSteps = MkLabel("", T.FTiny, T.Muted, cx, 230, cw, 20);
             lblPSteps.TextAlign = ContentAlignment.MiddleCenter;
-            lblPErr = MkLabel("", T.FSmall, T.Danger, 40, 246, 592, 56);
+            lblPErr = MkLabel("", T.FSmall, T.Danger, 44, 250, T.CW - 88, 56);
             lblPErr.TextAlign = ContentAlignment.MiddleCenter;
             lblPErr.Visible = false;
-            btnCancel = MkBtn("", FlatButton.K.Secondary, 266, 322, 140, 42, T.FSmallB);
+            btnCancel = MkBtn("", RoundButton.Kind.Secondary, (T.CW - 140) / 2, 348, 140, 38, T.FSmallB);
             btnCancel.Click += delegate
             {
                 if (job != null) job.Canceled = true;
                 btnCancel.Enabled = false;
                 btnCancel.Text = L("正在取消…", "Canceling…");
             };
-            btnRetry = MkBtn("", FlatButton.K.Primary, 196, 322, 136, 42, T.FSmallB);
+            btnRetry = MkBtn("", RoundButton.Kind.Primary, 152, 348, 122, 38, T.FSmallB);
             btnRetry.Visible = false;
             btnRetry.Click += delegate
             {
                 if (uninstallMode) StartUninstall(uninstallDir, resultLabel);
                 else StartInstall();
             };
-            btnPBack = MkBtn("", FlatButton.K.Secondary, 340, 322, 136, 42, T.FSmallB);
+            btnPBack = MkBtn("", RoundButton.Kind.Secondary, 284, 348, 122, 38, T.FSmallB);
             btnPBack.Visible = false;
             btnPBack.Click += delegate
             {
                 busy = false;
-                if (uninstallMode) { tab = "uninstall"; ShowPage("uninstall"); }
-                else { tab = "install"; ShowPage("install"); }
+                tab = uninstallMode ? "uninstall" : "install";
+                tabs.SelectedIndex = uninstallMode ? 1 : 0;
+                tabs.Invalidate();
+                ShowPage(tab);
             };
             pageProgress.Controls.Add(lblPTitle); pageProgress.Controls.Add(lblPSub);
             pageProgress.Controls.Add(lblPct); pageProgress.Controls.Add(lblPDetail);
@@ -354,51 +391,42 @@ namespace GoExplorerSetup
             pageProgress.Controls.Add(btnCancel); pageProgress.Controls.Add(btnRetry); pageProgress.Controls.Add(btnPBack);
 
             // ============ 完成页 ============
-            pageDone = new CardPanel();
-            pageDone.Location = new Point(24, 138);
-            pageDone.Size = new Size(672, 386);
-            pageDone.Visible = false;
-            Controls.Add(pageDone);
-            badge = new DoneBadge();
-            badge.Location = new Point(304, 42);
+            pageDone = MkPage();
+            badge = new Badge();
+            badge.Location = new Point((T.CW - 56) / 2, 62);
             pageDone.Controls.Add(badge);
 
-            lblDTitle = MkLabel("", T.FTitle, T.Ink, 24, 122, 624, 32);
+            lblDTitle = MkLabel("", T.FTitle, T.Ink, cx, 136, cw, 32);
             lblDTitle.TextAlign = ContentAlignment.MiddleCenter;
-            lblDPath = MkLabel("", T.FSmall, T.Sub, 40, 160, 592, 44);
+            lblDPath = MkLabel("", T.FSmall, T.Sub, 44, 176, T.CW - 88, 48);
             lblDPath.TextAlign = ContentAlignment.MiddleCenter;
-            chkLaunch = new NiceCheck();
+            chkLaunch = new CheckBox2();
             chkLaunch.Checked = true;
-            chkLaunch.Location = new Point(250, 220);
-            btnDone = MkBtn("", FlatButton.K.Primary, 246, 322, 180, 44, T.FBtn);
-            btnDone.Click += delegate { FinishDone(); };
+            chkLaunch.Location = new Point(120, 236);
             pageDone.Controls.Add(lblDTitle); pageDone.Controls.Add(lblDPath);
-            pageDone.Controls.Add(chkLaunch); pageDone.Controls.Add(btnDone);
+            pageDone.Controls.Add(chkLaunch);
+            btnDone = MkBtn("", RoundButton.Kind.Primary, (T.CW - 160) / 2, 348, 160, 40, T.FBtn);
+            btnDone.Click += delegate { FinishDone(); };
+            pageDone.Controls.Add(btnDone);
 
             // ============ 卸载页 ============
-            pageUninstall = new CardPanel();
-            pageUninstall.Location = new Point(24, 138);
-            pageUninstall.Size = new Size(672, 386);
-            pageUninstall.Visible = false;
-            Controls.Add(pageUninstall);
+            pageUninstall = MkPage();
 
-            lblUTitle = MkLabel("", T.FCardTitle, T.Ink, 24, 20, 500, 24);
-            lblUSub = MkLabel("", T.FTiny, T.Muted, 24, 48, 624, 20);
+            lblUTitle = MkLabel("", T.F(15f, true), T.Ink, cx, 16, 400, 24);
+            lblUSub = MkLabel("", T.FTiny, T.Muted, cx, 44, cw, 34);
             listPanel = new Panel();
-            listPanel.Location = new Point(24, 80);
-            listPanel.Size = new Size(624, 226);
+            listPanel.Location = new Point(cx, 88);
+            listPanel.Size = new Size(cw, 234);
             listPanel.BackColor = Color.White;
             listPanel.AutoScroll = true;
-            lblUEmpty = MkLabel("", T.FBody, T.Muted, 24, 160, 624, 30);
+            lblUEmpty = MkLabel("", T.FBody, T.Muted, cx, 186, cw, 30);
             lblUEmpty.TextAlign = ContentAlignment.MiddleCenter;
             lblUEmpty.Visible = false;
-            btnRefresh = MkBtn("", FlatButton.K.Secondary, 24, 322, 124, 42, T.FSmallB);
+            btnRefresh = MkBtn("", RoundButton.Kind.Secondary, cx, 352, 112, 36, T.FSmallB);
             btnRefresh.Click += delegate { RefreshUninstallList(); };
             pageUninstall.Controls.Add(lblUTitle); pageUninstall.Controls.Add(lblUSub);
             pageUninstall.Controls.Add(listPanel); pageUninstall.Controls.Add(lblUEmpty); pageUninstall.Controls.Add(btnRefresh);
         }
-
-        string resultLabel = "";
 
         // ===================== 文案 =====================
         string L(string zhText, string enText) { return zh ? zhText : enText; }
@@ -407,6 +435,7 @@ namespace GoExplorerSetup
         {
             applying = true;
             btnLang.Text = zh ? "EN" : "中文";
+            btnLang.Invalidate();
             tabs.Items = new string[] { L("安装", "Install"), L("卸载", "Uninstall") };
             tabs.Invalidate();
 
@@ -414,7 +443,6 @@ namespace GoExplorerSetup
             lblChoose.Text = L("选择版本", "Choose edition");
             if (offline != null)
             {
-                var p = AppInfo.GetPkg(offline.Variant);
                 lblOffline.Text = L("离线安装包 · 无需联网", "Offline package · No network needed");
                 lblOffline.Visible = true;
             }
@@ -422,53 +450,56 @@ namespace GoExplorerSetup
 
             foreach (var c in cards) { c.Zh = zh; c.Invalidate(); }
 
-            applying = true;
-            cmbSource.Items.Clear();
             if (offline != null)
             {
-                cmbSource.Items.Add(L("离线安装包（已内置安装文件）", "Offline package (built-in files)"));
+                cmbSource.Items = new string[] { L("离线安装包（已内置安装文件）", "Offline package (built-in files)") };
                 cmbSource.SelectedIndex = 0;
+                cmbSource.Dimmed = true;
                 cmbSource.Enabled = false;
             }
             else
             {
-                cmbSource.Items.Add(L("自动选择（先 Gitee，失败切 GitHub）", "Auto (Gitee first, then GitHub)"));
-                cmbSource.Items.Add(L("Gitee 国内源", "Gitee"));
-                cmbSource.Items.Add("GitHub");
-                cmbSource.Enabled = true;
+                cmbSource.Items = new string[] {
+                    L("自动选择（Gitee 优先）", "Auto (Gitee first)"),
+                    L("Gitee 国内源", "Gitee"),
+                    "GitHub"
+                };
                 cmbSource.SelectedIndex = source == "gitee" ? 1 : (source == "github" ? 2 : 0);
+                cmbSource.Dimmed = false;
+                cmbSource.Enabled = true;
             }
+            cmbSource.Invalidate();
             applying = false;
 
             lblSrc.Text = L("下载源", "Source");
             lblSrc.Enabled = offline == null;
+            lblSrc.ForeColor = offline == null ? T.Sub : T.Muted;
             if (offline != null)
                 lblSrcHint.Text = L("安装包已内嵌在安装向导中，全程无需联网。", "Package is embedded in this setup, no network needed.");
             else
-                lblSrcHint.Text = L("自动模式先走 Gitee，过慢或失败会自动切换到 GitHub。", "Auto tries Gitee first and falls back to GitHub if slow or failing.");
-            lblSrcHint.ForeColor = offline != null ? T.Primary : T.Muted;
+                lblSrcHint.Text = L("自动模式先走 Gitee，过慢或失败会自动切换到 GitHub。", "Auto tries Gitee first and falls back to GitHub.");
+            lblSrcHint.ForeColor = offline != null ? T.Accent : T.Muted;
+
             lblDir.Text = L("安装位置", "Location");
             btnBrowse.Text = L("浏览…", "Browse…");
             chkDesktop.SetText(L("创建桌面快捷方式", "Desktop shortcut"));
             chkStart.SetText(L("添加到开始菜单", "Start menu entry"));
-            chkDesktop.Location = new Point(94, 280);
-            chkStart.Location = new Point(330, 280);
 
             var pkg = AppInfo.GetPkg(selectedVariant);
             string kernel = pkg != null && pkg.EngineName != "" ? pkg.EngineName : "Blink (Chromium)";
-            lblInfo.Text = L("内核：" + kernel + " · 自动创建卸载入口 · 无需管理员权限", "Kernel: " + kernel + " · Uninstall entry created · No admin rights required");
-            if (offline != null) btnAction.Text = L("立即安装", "Install now");
-            else btnAction.Text = L("下载并安装", "Download & Install");
+            lblInfo.Text = L("内核：" + kernel + " · 自动创建卸载入口 · 无需管理员权限", "Kernel: " + kernel + " · Uninstall entry created · No admin rights needed");
+            btnAction.Text = offline != null ? L("立即安装", "Install now") : L("下载并安装", "Download & Install");
             if (lblStatus.ForeColor != T.Danger) SetStatus(DefaultStatus(), false);
 
             // 进度页
             btnCancel.Text = L("取消安装", "Cancel");
+            btnCancel.Location = new Point((T.P(T.CW) - btnCancel.Width) / 2, T.P(348));
             btnRetry.Text = L("重试", "Retry");
             btnPBack.Text = L("返回", "Back");
 
             // 完成页
             chkLaunch.SetText(L("立即启动 Go Explorer", "Launch Go Explorer now"));
-            chkLaunch.Location = new Point((672 - chkLaunch.Width) / 2, 220);
+            chkLaunch.Location = new Point((T.P(T.CW) - chkLaunch.Width) / 2, T.P(236));
             btnDone.Text = L("完成", "Done");
             RefreshDoneTexts();
 
@@ -478,6 +509,7 @@ namespace GoExplorerSetup
             lblUEmpty.Text = L("未检测到已安装的 Go Explorer", "No installed Go Explorer found");
             btnRefresh.Text = L("刷新列表", "Refresh");
             btnLang.Enabled = !busy;
+            Invalidate();
         }
 
         string DefaultStatus()
@@ -499,8 +531,8 @@ namespace GoExplorerSetup
             }
             else
             {
-                lblDTitle.Text = L("安装完成", "Installation complete");
-                lblDPath.Text = L("已安装到：", "Installed to: ") + "\n" + resultDir;
+                lblDTitle.Text = lastError == "" ? L("安装完成", "Installation complete") : L("安装失败", "Installation failed");
+                lblDPath.Text = lastError == "" ? (L("已安装到：", "Installed to: ") + "\r\n" + resultDir) : lastError;
                 chkLaunch.Visible = true;
             }
         }
@@ -520,15 +552,15 @@ namespace GoExplorerSetup
             pageUninstall.Visible = name == "uninstall";
             tabs.Visible = name == "install" || name == "uninstall";
             tabs.Enabled = !busy;
+            tabs.SelectedIndex = name == "uninstall" ? 1 : 0;
             if (name == "uninstall") RefreshUninstallList();
             Invalidate(true);
         }
 
-        // ===================== 绘制 =====================
+        // ===================== 窗体外框与标题栏 =====================
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            using (var b = new LinearGradientBrush(new Rectangle(0, 0, Math.Max(2, Width), Math.Max(2, Height)), T.BgTop, T.BgBottom, 90f))
-                e.Graphics.FillRectangle(b, ClientRectangle);
+            e.Graphics.Clear(Color.White);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -536,23 +568,16 @@ namespace GoExplorerSetup
             base.OnPaint(e);
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            T.Logo(g, new Rectangle(28, 28, 46, 46));
-            string title = L("Go Explorer 安装向导", "Go Explorer Setup");
-            T.Txt(g, title, T.FTitle, T.Ink, new Rectangle(86, 22, 460, 32), ContentAlignment.MiddleLeft, false);
-            int tw = TextRenderer.MeasureText(title, T.FTitle).Width;
-            // 版本胶囊
-            string ver = AppInfo.FormatPill(AppInfo.Version);
-            var pill = new Rectangle(86 + tw + 4, 27, Math.Max(60, TextRenderer.MeasureText(ver, T.FTiny).Width + 18), 22);
-            T.FillRound(g, pill, 11, T.PrimarySoft);
-            T.Txt(g, ver, T.FTiny, T.Primary, pill, ContentAlignment.MiddleCenter, false);
-            T.Txt(g, L("Chromium 内核 · 安装向导支持 Windows XP – 11", "Chromium kernel · Setup supports Windows XP – 11"),
-                T.FSmall, T.Sub, new Rectangle(86, 56, 500, 20), ContentAlignment.MiddleLeft, false);
+            // 标题栏底色（矩形直角，无锯齿）
+            int th = T.P(T.TitleH);
+            g.SmoothingMode = SmoothingMode.None;
+            using (var b = new SolidBrush(T.Tabbar)) g.FillRectangle(b, 0, 0, ClientSize.Width, th);
+            using (var p = new Pen(T.Line, 1f)) g.DrawLine(p, 0, th - 1, ClientSize.Width, th - 1);
 
-            // 页脚
-            T.Txt(g, L("Go Explorer · 轻量、快速的 Chromium 浏览器", "Go Explorer · A lightweight Chromium browser"),
-                T.FTiny, T.Muted, new Rectangle(30, 548, 420, 20), ContentAlignment.MiddleLeft, false);
-            T.Txt(g, L("安装无需管理员权限 · 可随时在「卸载」中移除", "No admin rights needed · Remove anytime via Uninstall"),
-                T.FTiny, T.Muted, new Rectangle(330, 548, 360, 20), ContentAlignment.MiddleRight, false);
+            // 统一图标（Ge 标志）
+            T.Logo(g, new Rectangle(T.P(12), T.P(9), T.P(22), T.P(22)));
+            string title = L("Go Explorer 安装向导", "Go Explorer Setup");
+            T.Txt(g, title, T.FTab, T.Ink, new Rectangle(T.P(42), 0, T.P(146), th), ContentAlignment.MiddleLeft, false);
         }
 
         protected override void OnResize(EventArgs e)
@@ -560,25 +585,22 @@ namespace GoExplorerSetup
             base.OnResize(e);
             ApplyRegion();
         }
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
             ApplyRegion();
         }
+
         void ApplyRegion()
         {
-            try
-            {
-                if (Width <= 0 || Height <= 0) return;
-                Region = Region.FromHrgn(CreateRoundRectRgn(0, 0, Width + 1, Height + 1, 30, 30));
-            }
-            catch (Exception) { }
+            // 保持矩形窗口：不设置圆角 Region，避免圆角边缘出现锯齿
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button == MouseButtons.Left && e.Y < 130)
+            if (e.Button == MouseButtons.Left && e.Y < T.P(T.TitleH))
             {
                 try { ReleaseCapture(); SendMessage(Handle, 0xA1, 0x2, 0); } catch (Exception) { }
             }
@@ -591,34 +613,26 @@ namespace GoExplorerSetup
             listPanel.Controls.Clear();
             List<InstallRecord> list;
             try { list = Installer.ScanInstalled(); } catch (Exception) { list = new List<InstallRecord>(); }
-            // 当前离线/本机测试默认根目录下没有时也不隐藏历史记录
             lblUEmpty.Visible = list.Count == 0;
             listPanel.Visible = list.Count > 0;
             int y = 0;
+            int rowW = listPanel.ClientSize.Width - 4;
             foreach (var rec0 in list)
             {
                 InstallRecord rec = rec0;
-                var row = new Panel();
-                row.BackColor = Color.FromArgb(246, 249, 254);
+                var row = new InstallRow();
+                row.Rec = rec;
+                row.TitleText = DisplayLabel(rec) + (rec.Version != "" ? "  ·  v" + rec.Version : "");
+                row.SubText = rec.Dir;
+                row.Btn.Text = L("卸载", "Uninstall");
+                row.Btn.Size = new Size(T.P(66), T.P(28));
+                row.Size = new Size(rowW, T.P(56));
                 row.Location = new Point(0, y);
-                row.Size = new Size(600, 64);
-                string disp = DisplayLabel(rec);
-                var l1 = MkLabel(disp + (rec.Version != "" ? "  ·  v" + rec.Version : ""), T.FBodyB, T.Ink, 14, 9, 420, 22);
-                var l2 = MkLabel(rec.Dir, T.FTiny, T.Sub, 14, 34, 430, 18);
-                l2.AutoEllipsis = true;
-                var b = new FlatButton();
-                b.Kind = FlatButton.K.Danger;
-                b.Text = L("卸载", "Uninstall");
-                b.Font = T.FSmallB;
-                b.Size = new Size(76, 32);
-                b.Location = new Point(600 - 90, 16);
-                b.Click += delegate { ConfirmUninstall(rec); };
-                row.Controls.Add(l1); row.Controls.Add(l2); row.Controls.Add(b);
+                row.Btn.Click += delegate { ConfirmUninstall(rec); };
                 listPanel.Controls.Add(row);
-                y += 72;
+                y += T.P(62);
             }
             listPanel.ResumeLayout();
-            if (list.Count == 0) listPanel.Height = 1;
         }
 
         string DisplayLabel(InstallRecord rec)
@@ -635,7 +649,7 @@ namespace GoExplorerSetup
             string title = L("卸载 " + lbl + "？", "Uninstall " + lbl + "?");
             string msg = L("将删除目录 " + rec.Dir + " 中的全部文件（包括浏览器数据与已安装插件），并移除快捷方式和卸载入口。此操作不可恢复。",
                 "This will permanently delete " + rec.Dir + " (including browser data and installed plugins), shortcuts and the uninstall entry.");
-            using (var dlg = new ConfirmDialog(zh, title, msg, L("确认卸载", "Uninstall"), L("取消", "Cancel")))
+            using (var dlg = new ConfirmDialog(title, msg, L("确认卸载", "Uninstall"), L("取消", "Cancel")))
             {
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
@@ -675,7 +689,6 @@ namespace GoExplorerSetup
                 {
                     string exe = Installer.RunInstall(selectedVariant, dir, useDesk, useStart, effSource, isOffline ? offline : null, job,
                         delegate(ProgressInfo pi) { lastProgress = pi; });
-                    resultExe = exe;
                     Post(delegate { OnInstallSuccess(exe); });
                 }
                 catch (OperationCanceledException)
@@ -696,14 +709,16 @@ namespace GoExplorerSetup
         {
             uninstallMode = false;
             busy = true;
+            page = "progress";
             lblPTitle.Text = L("正在安装 · ", "Installing · ") + pkg.Title(zh);
             lblPSub.Text = L("安装到 ", "Installing to ") + installDir;
             lblPct.Text = "0%";
             lblPct.Visible = true;
             lblPDetail.Text = L("正在准备…", "Preparing…");
             lblPSteps.Text = "";
-            prog.Value = 0;
             prog.Visible = true;
+            prog.Indeterminate = false;
+            prog.Value = 0;
             lblPErr.Visible = false;
             btnCancel.Visible = true;
             btnCancel.Enabled = true;
@@ -711,21 +726,13 @@ namespace GoExplorerSetup
             btnRetry.Visible = false;
             btnPBack.Visible = false;
             btnLang.Enabled = false;
+            tabs.Enabled = false;
         }
 
         void Post(Action a)
         {
             if (IsDisposed) return;
             try { BeginInvoke(a); } catch (Exception) { }
-        }
-
-        string PhaseText(string ph)
-        {
-            if (ph == "connecting") return L("连接", "Connect");
-            if (ph == "download") return L("下载", "Download");
-            if (ph == "verify") return L("校验", "Verify");
-            if (ph == "extract") return L("解压", "Extract");
-            return ph;
         }
 
         string StepsText(string ph)
@@ -824,14 +831,13 @@ namespace GoExplorerSetup
             }
         }
 
-        // 进度回调只由 UI 定时器读取，避免跨线程刷新闪烁
-
         void OnInstallSuccess(string exe)
         {
             busy = false;
             job = null;
             doneMode = "install";
             lastError = "";
+            resultExe = exe;
             RefreshDoneTexts();
             ShowPage("done");
             if (shotRoot != "" && autoMode == "install")
@@ -855,7 +861,7 @@ namespace GoExplorerSetup
         {
             busy = false;
             job = null;
-            ShowProgressError(L("安装失败", "Installation failed"), msg, false);
+            ShowProgressError(L("安装失败", "Installation failed"), msg);
             if (shotRoot != "" && (autoMode == "error" || autoMode == "install"))
             {
                 var t = new Timer(); t.Interval = 400;
@@ -864,7 +870,7 @@ namespace GoExplorerSetup
             }
         }
 
-        void ShowProgressError(string title, string msg, bool uninst)
+        void ShowProgressError(string title, string msg)
         {
             lblPTitle.Text = title;
             lblPct.Text = "";
@@ -872,9 +878,12 @@ namespace GoExplorerSetup
             lblPSteps.Text = "";
             lblPErr.Text = msg;
             lblPErr.Visible = true;
+            prog.Visible = false;
             btnCancel.Visible = false;
             btnRetry.Visible = true;
+            btnRetry.Location = new Point(152, 348);
             btnPBack.Visible = true;
+            btnPBack.Location = new Point(284, 348);
             btnLang.Enabled = true;
         }
 
@@ -917,6 +926,7 @@ namespace GoExplorerSetup
 
         void SetupProgressForUninstall()
         {
+            page = "progress";
             lblPTitle.Text = L("正在卸载 · ", "Uninstalling · ") + resultLabel;
             lblPSub.Text = uninstallDir;
             lblPct.Text = "";
@@ -925,12 +935,14 @@ namespace GoExplorerSetup
             lblPSteps.Text = L("正在移除程序文件、快捷方式与注册表项…", "Removing program files, shortcuts and registry entries…");
             lblPErr.Visible = false;
             prog.Visible = true;
+            prog.Indeterminate = false;
             prog.Value = 8;
             animVal = 8; animDir = 1;
             btnCancel.Visible = false;
             btnRetry.Visible = false;
             btnPBack.Visible = false;
             btnLang.Enabled = false;
+            tabs.Enabled = false;
         }
 
         void OnUninstallSuccess()
@@ -951,7 +963,7 @@ namespace GoExplorerSetup
         void OnUninstallFailed(string msg)
         {
             busy = false;
-            ShowProgressError(L("卸载失败", "Uninstall failed"), msg, true);
+            ShowProgressError(L("卸载失败", "Uninstall failed"), msg);
         }
 
         // ===================== 完成 =====================
@@ -1004,7 +1016,8 @@ namespace GoExplorerSetup
             if (autoMode == "pages")
             {
                 Shot("01-install.png");
-                tab = "uninstall"; tabs.SelectedIndex = 1; ShowPage("uninstall");
+                tab = "uninstall";
+                ShowPage("uninstall");
                 var u = new Timer(); u.Interval = 350;
                 u.Tick += delegate(object s, EventArgs e) { ((Timer)s).Stop(); Shot("02-uninstall.png"); FinishAuto(); };
                 u.Start();
@@ -1012,7 +1025,8 @@ namespace GoExplorerSetup
             }
             if (autoMode == "uninstall")
             {
-                tab = "uninstall"; tabs.SelectedIndex = 1; ShowPage("uninstall");
+                tab = "uninstall";
+                ShowPage("uninstall");
                 Shot("01-uninstall.png");
                 string udir = Env("GOEXPLORER_SETUP_UNINSTALL_DIR");
                 if (udir != "")
