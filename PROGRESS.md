@@ -138,3 +138,10 @@
 - 全量重建 beta.2：3 个变体 zip + 联网 Setup + 3 个离线 Setup；覆盖安装到 `D:\Go Explorer`（`.goexplorer-install.json` version `1.0.0-beta.2`）。
 - 打包版 CDP 验证通过：数据写入 `D:\Go Explorer\data`、AppData 零新增；`#engine-badge=google.png`；弹窗打开后主窗口页面保持显示；31 个引擎 0 破图、点击 DuckDuckGo → 配置与徽标同步更新，切回 Google 成功；插件弹窗 10 项（含迁移的 copy-link-md/page-dark）、固定后工具栏出现按钮且弹窗保持打开、点击 JSON 查看器行成功打开 `sample.json`（203 B · 14 行，高亮渲染正常）；弹窗 6 秒以上保持打开；结束后进程全部结束。
 - 桌面安装包：`D:\GoExplorer-Setup-1.0.0-beta.2.exe`、`D:\GoExplorer-Setup-1.0.0-beta.2-Offline-x64.exe`（旧 beta.1 已删除）；`dist-packages/` 旧 beta.1 已清理。
+
+### 发布结果（2026-12-26 收尾）
+- 代码提交 `5665ab6` 已推送 GitHub（`origin/main`）与 Gitee（`main`），两端 `v1.0.0-beta.2` 标签均指向 `5665ab6`。
+  - 备注：GitHub 推送需绕开 Windows schannel 吊销检查：`GIT_SSL_CAINFO="C:/Users/王智涵/.workbuddy/system-ca-bundle.pem" git -c http.sslBackend=openssl push origin main`。
+- GitHub Release `v1.0.0-beta.2`：8 个附件全部上传（3 个变体 zip、联网 Setup、3 个离线 Setup、manifest.json），大小与本地 manifest 一致。
+- Gitee Release `v1.0.0-beta.2`：8 个附件（x64/x86/win7x64 zip 分卷共 6 个、联网 Setup、manifest.json），分卷合计大小与整包一致；离线 exe 因 Gitee 100MB 单附件限制仅在 GitHub 提供。
+- 测试数据 `D:/app/GoExplorer/data`（源码运行期数据）与 `build-cache/` 全部清理；`%APPDATA%` / `%LOCALAPPDATA%` 无 go-explorer 残留。
