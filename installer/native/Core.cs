@@ -224,7 +224,7 @@ namespace GoExplorerSetup
     public static class AppInfo
     {
         public const string AppTitle = "Go Explorer";
-        public static string Version = "1.0.0-beta.5";
+        public static string Version = "1.0.0-beta.6";
         public static string Tag = "";               // 远端最新版本标签（形如 v1.0.0-beta.5），为空时由 Version 推导
         public static Dictionary<string, PkgInfo> Packages = new Dictionary<string, PkgInfo>();
         public static readonly string[] VariantOrder = { "win-x64-chromium", "win-x86-chromium", "win7x64-chromium" };

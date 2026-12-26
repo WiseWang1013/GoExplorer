@@ -281,7 +281,8 @@
       const pct = d.totalSize > 0 ? Math.min(100, Math.round(((d.downloaded || 0) / d.totalSize) * 100)) : 0;
       const statusLabel = statusText(d, t);
       const speed = d.status === 'downloading' && !fetching ? ' · ' + fmtSize(d.speed || 0) + '/s' : '';
-      const sizeText = fetching ? fmtSize(d.downloaded || 0) : fmtSize(d.downloaded || 0) + ' / ' + fmtSize(d.totalSize || 0);
+      const doneBytes = d.totalSize > 0 ? Math.min(d.downloaded || 0, d.totalSize) : (d.downloaded || 0);
+      const sizeText = fetching ? fmtSize(d.downloaded || 0) : fmtSize(doneBytes) + ' / ' + fmtSize(d.totalSize || 0);
       const paused = d.status === 'paused';
       return '<div class="dl-row dl-row-active' + (paused ? ' is-paused' : '') + '" data-id="' + idAttr + '">' +
         icon +

@@ -186,8 +186,16 @@ func (m *Manager) loadHistory() {
 			continue
 		}
 		tmpPath := meta.SavePath + ".part"
-		if _, err := os.Stat(tmpPath); err != nil {
+		fi, err := os.Stat(tmpPath)
+		if err != nil {
 			continue // 临时文件不存在，丢弃该元数据
+		}
+		// 校验断点是否自洽：分段进度超过段长、总进度超过文件大小或临时文件比目标文件还大，
+		// 说明是被写坏的断点（旧版首段越界 bug 会留下这类脏数据），直接清理，不再续传。
+		if !validMeta(&meta, fi.Size()) {
+			_ = os.Remove(filepath.Join(m.metaDir, e.Name()))
+			_ = os.Remove(tmpPath)
+			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		d := &Download{
@@ -206,6 +214,35 @@ func (m *Manager) loadHistory() {
 		m.downloads[meta.ID] = d
 	}
 	log.Printf("[历史任务] 恢复 %d 个可续传任务", len(m.downloads))
+}
+
+// validMeta 判断断点元数据是否自洽：分段进度不超过段长，总进度不超过文件大小，
+// 临时文件不超过目标大小，且分块覆盖 [0, TotalSize-1]。
+func validMeta(meta *metaFile, partSize int64) bool {
+	if len(meta.Chunks) == 0 {
+		return false
+	}
+	var sum int64
+	for _, c := range meta.Chunks {
+		if c.Start < 0 || c.Downloaded < 0 {
+			return false
+		}
+		if c.End >= c.Start {
+			if c.Downloaded > c.End-c.Start+1 {
+				return false
+			}
+		} else if c.End >= 0 {
+			return false // End<Start 且不属于“未知总大小”（End=-1）
+		}
+		sum += c.Downloaded
+	}
+	if meta.TotalSize > 0 {
+		last := meta.Chunks[len(meta.Chunks)-1]
+		if last.End != meta.TotalSize-1 || sum > meta.TotalSize || partSize > meta.TotalSize {
+			return false
+		}
+	}
+	return true
 }
 
 // newID 生成随机任务 ID
@@ -510,6 +547,11 @@ func (m *Manager) downloadChunk(d *Download, f *os.File, chunk Chunk) error {
 	if start > chunk.End {
 		return nil
 	}
+	// 本段还需接收的字节数；未知总大小（End<0）时填 -1 表示不限
+	remaining := int64(-1)
+	if chunk.End >= start {
+		remaining = chunk.End - start + 1
+	}
 
 	req, err := http.NewRequestWithContext(d.ctx, http.MethodGet, d.URL, nil)
 	if err != nil {
@@ -517,8 +559,9 @@ func (m *Manager) downloadChunk(d *Download, f *os.File, chunk Chunk) error {
 	}
 	req.Header.Set("User-Agent", "GoExplorer/0.1")
 	req.Header.Set("Accept-Encoding", "identity")
-	// 只要需要从区间中间续传，就带上 Range（包括单块断点续传）
-	if start > chunk.Start || chunk.Index > 0 {
+	// 只要分段区间有效就显式带上 Range（包括首段 0 起点）：否则服务器会返回 200 全量响应，
+	// 首段会把整个文件都收进来，导致已下载字节远超文件大小、分段互相覆盖。
+	if chunk.End >= 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, chunk.End))
 	}
 
@@ -530,17 +573,24 @@ func (m *Manager) downloadChunk(d *Download, f *os.File, chunk Chunk) error {
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		return fmt.Errorf("HTTP 状态码 %d", resp.StatusCode)
 	}
-	// 服务器忽略 Range 返回 200 时，跳过已下载部分（兼容单连接续传）
+	// 服务器忽略 Range 返回 200 时，跳过已下载部分（兼容断点续传与不支持 Range 的服务器）
 	if resp.StatusCode == http.StatusOK && start > 0 {
 		if _, err := io.CopyN(io.Discard, resp.Body, start); err != nil {
 			return err
 		}
 	}
 
+	// 硬性截断到本段结束位置：即使服务器返回了超出请求范围的数据（200 全量 / 206 越界），
+	// 也只读取属于这段的字节，避免把后续分段覆盖掉或让进度计数超过文件总大小。
+	var body io.Reader = resp.Body
+	if remaining >= 0 {
+		body = io.LimitReader(resp.Body, remaining)
+	}
+
 	buf := make([]byte, 128*1024)
 	offset := start
 	for {
-		n, readErr := resp.Body.Read(buf)
+		n, readErr := body.Read(buf)
 		if n > 0 {
 			if _, werr := f.WriteAt(buf[:n], offset); werr != nil {
 				return werr
