@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -224,7 +224,7 @@ namespace GoExplorerSetup
     public static class AppInfo
     {
         public const string AppTitle = "Go Explorer";
-        public static string Version = "1.0.0-beta.1";
+        public static string Version = "1.0.0-beta.2";
         public static Dictionary<string, PkgInfo> Packages = new Dictionary<string, PkgInfo>();
         public static readonly string[] VariantOrder = { "win-x64-chromium", "win-x86-chromium", "win7x64-chromium" };
 
@@ -424,8 +424,9 @@ namespace GoExplorerSetup
 
         public static string HistoryFile()
         {
-            string ad = Environment.GetEnvironmentVariable("APPDATA");
-            string baseDir = !string.IsNullOrEmpty(ad) ? Path.Combine(ad, "Go Explorer") : DefaultInstallRoot();
+            // 安装记录不再写入 AppData：统一放到 ProgramData\Go Explorer 下
+            string pd = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            string baseDir = !string.IsNullOrEmpty(pd) ? Path.Combine(pd, "Go Explorer") : DefaultInstallRoot();
             return Path.Combine(baseDir, "installed-dirs.txt");
         }
 

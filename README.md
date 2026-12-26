@@ -51,17 +51,19 @@
 
 - **Edge WebView2**、**Firefox(Gecko)（含旧 `src/webview2`、`src/firefox` 外壳）均已下线并清理**，不再构建与分发。
 - **安装向导**：原生 .NET 4.0 WinForms 单文件程序（约 0.9MB），**兼容 Windows XP 一直到 Windows 11**，不需要管理员权限；提供联网版（按所选下载源在线下载）与离线版（内嵌完整 zip，无需联网）。
-- **插件系统**：内置插件商店（设置 → 插件），自动搜索 GitHub / Gitee 插件仓库（`WiseWang1013/go-explorer-plugins`），可自选下载源；插件以「内嵌」方式接入浏览器（工具栏按钮、页面样式、剪贴板等），插件设置自动整合进浏览器设置页；插件框架与规范见该仓库 `docs/PLUGIN-SPEC.md`。
+- **插件系统**：内置插件商店（设置 → 插件），自动搜索 GitHub / Gitee 插件仓库（`WiseWang1013/go-explorer-plugins`），可自选下载源；插件以「内嵌」方式接入浏览器（工具栏按钮、页面样式、剪贴板、查看器等），插件设置自动整合进浏览器设置页；插件框架与规范见该仓库 `docs/PLUGIN-SPEC.md`。工具栏上的插件入口统一收拢为一个 **Edge 风格插件菜单**（拼图按钮 → 浮动面板列出已安装插件，可点击运行、固定到工具栏、进入管理 / 获取更多插件），不再每个插件占一个工具栏图标；页面保持可见。
+- **便携数据目录**：配置、书签、历史、下载、插件、Local Storage、Cache 等**全部数据与缓存只存放在应用目录的 `data/` 下**（打包版 `<安装目录>/data`，源码运行 `<项目根>/data`），不向 `AppData` 或用户目录写入任何内容。
+- **图标**：全部应用图标（EXE、窗口 / 任务栏、安装向导、快捷方式、新标签页与界面 Logo）统一使用用户提供的 `D:/GoExplorer.png`（手写 “Ge” 标识）。
 
 ---
 
 ## 三、搜索引擎
 
-地址栏支持直接输入关键词搜索，可在地址栏右侧下拉框或菜单中切换默认搜索引擎，预置 14 个：
+地址栏支持直接输入关键词搜索；地址栏右侧的引擎图标按钮可弹出**独立浮动菜单**选择搜索引擎（页面内容保持显示、不会被遮挡或隐藏，配色跟随浏览器浅色 / 深色主题），每一项都显示该引擎自己的官方原色图标（`assets/engines/`）。预置 31 个引擎：
 
-> 必应、谷歌、DuckDuckGo、百度、Brave Search、Yandex、Yahoo、Ecosia、Startpage、Qwant、Mojeek、SearXNG、维基百科、必应中国
+> Google、Microsoft Bing、DuckDuckGo、Brave、Yahoo!、Yandex、百度、Cốc Cốc、Daum、Ecosia、Freespoke、Info.com、Kagi、Karma Search、Lilo、Mojeek、Nona、OceanHero、Perplexity、PrivacyWall、Quendu.com、Qwant、Seznam.cz、Startpage、WWF Panda Search、Yep、You.com、네이버、SearXNG、维基百科、必应中国
 
-**按要求未加入 360、搜狗、2345。** 引擎清单与 URL 模板见 `src/shared/search-engines.js`，加新引擎只需往数组里加一项。
+**按要求未加入 360、搜狗、2345。** 引擎清单与 URL 模板见 `src/shared/search-engines.js`，加新引擎只需往数组里加一项并把图标放进 `assets/engines/`。
 
 ---
 
@@ -78,7 +80,7 @@
   - 外观：主题（浅色 / 深色 / 跟随系统）
   - 插件：内置插件商店（搜索 + 下载源选择：自动 / Gitee / GitHub；安装 / 更新）+ 已安装插件的启用开关、卸载与插件自带设置项
   - 关于：内嵌内核信息、软件更新
-- **图标**：全站统一使用线性描边 SVG（stroke 风格），克制简洁；应用图标为用户提供的毛笔"Go"字，已转多尺寸 ICO（`assets/app.ico`）。
+- **图标**：界面控件统一使用线性描边 SVG（stroke 风格），克制简洁；应用图标统一为用户提供的 “Ge” 标识（`D:/GoExplorer.png` → `assets/app.ico` / `assets/icon.png` / `assets/logo.png`）。
 
 ---
 

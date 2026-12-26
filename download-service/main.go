@@ -128,7 +128,14 @@ func handleCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "参数格式错误")
 		return
 	}
-	d, err := manager.Create(req.URL, req.Filename, req.Connections, req.SaveDir)
+	var d *Download
+	var err error
+	if isMagnet(req.URL) {
+		// 磁力链接走 BitTorrent 下载分支
+		d, err = manager.CreateTorrent(req.URL, req.Filename, req.SaveDir)
+	} else {
+		d, err = manager.Create(req.URL, req.Filename, req.Connections, req.SaveDir)
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

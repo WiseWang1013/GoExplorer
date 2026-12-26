@@ -42,6 +42,7 @@ type DownloadView struct {
 	Error       string         `json:"error,omitempty"`
 	CreatedAt   time.Time      `json:"createdAt"`
 	CompletedAt *time.Time     `json:"completedAt,omitempty"`
+	IsTorrent   bool           `json:"isTorrent,omitempty"`
 }
 
 // HistoryEntry 下载历史记录（持久化到 .goexplorer/history.json，可在下载记录里删除）
@@ -55,6 +56,7 @@ type HistoryEntry struct {
 	Error       string         `json:"error,omitempty"`
 	CreatedAt   time.Time      `json:"createdAt"`
 	CompletedAt time.Time      `json:"completedAt"`
+	IsTorrent   bool           `json:"isTorrent,omitempty"`
 }
 
 // Download 内部任务结构（含锁与运行时字段，永不直接序列化）
@@ -80,6 +82,8 @@ type Download struct {
 	tmpPath       string
 	metaPath      string
 	supportsRange bool
+	IsTorrent     bool   // 磁力（BitTorrent）任务
+	torrentDir    string // BT 临时数据目录（<metaDir>/torrent-<id>）
 }
 
 // metaFile 断点续传元数据（落盘到 .goexplorer/<id>.json）
@@ -118,7 +122,7 @@ func (d *Download) Snapshot() DownloadView {
 		ID: d.ID, URL: d.URL, Filename: d.Filename, SavePath: d.SavePath,
 		TotalSize: d.TotalSize, Downloaded: d.totalDone.Load(), Speed: d.Speed,
 		Status: d.Status, Connections: d.Connections, Error: d.Error,
-		CreatedAt: d.CreatedAt, CompletedAt: d.CompletedAt,
+		CreatedAt: d.CreatedAt, CompletedAt: d.CompletedAt, IsTorrent: d.IsTorrent,
 	}
 	out.Chunks = make([]Chunk, len(d.Chunks))
 	copy(out.Chunks, d.Chunks)

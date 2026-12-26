@@ -41,13 +41,16 @@
           <button id="btn-star" class="omni-btn" type="button" data-i18n-title="btn.bookmarks">
             <svg viewBox="0 0 24 24"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>
           </button>
-          <div id="engine-select-wrap">
-            <span id="engine-badge">B</span>
-            <select id="engine-select" data-i18n-title="settings.defaultSearch"></select>
-          </div>
+          <button id="engine-trigger" type="button" data-i18n-title="settings.defaultSearch" aria-haspopup="listbox" aria-expanded="false">
+            <img id="engine-badge" src="../../assets/engines/bing.png" alt="" draggable="false">
+            <svg class="eng-caret" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
         </div>
 
         <div id="plugin-buttons"></div>
+        <button id="btn-extensions" class="icon-btn" data-i18n-title="ext.menu" aria-haspopup="true" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><path d="M9 3h4v3a2 2 0 104 0V3h2a2 2 0 012 2v4h-3a2 2 0 100 4h3v4a2 2 0 01-2 2h-4v-3a2 2 0 10-4 0v3H5a2 2 0 01-2-2v-4h3a2 2 0 100-4H3V5a2 2 0 012-2h4z"/></svg>
+        </button>
         <button id="btn-bookmarks" class="icon-btn" data-i18n-title="btn.bookmarks">
           <svg viewBox="0 0 24 24"><path d="M6 4h12v17l-6-4-6 4z"/></svg>
         </button>
@@ -295,6 +298,17 @@
         </div>
       </div>
     </aside>
+
+    <!-- ===== 插件查看器（查看类插件统一展示壳，位于工具栏下方） ===== -->
+    <div id="plugin-viewer" class="plugin-viewer hidden">
+      <div class="pv-head">
+        <span class="pv-head-icon" id="pv-icon"></span>
+        <span class="pv-title" id="pv-title"></span>
+        <span class="pv-sub" id="pv-sub"></span>
+        <button id="pv-close" class="icon-btn sm" title="关闭" data-i18n-title="通用.关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div id="pv-root" class="pv-root"></div>
+    </div>
   </div>
 
   <script src="app.js"></script>

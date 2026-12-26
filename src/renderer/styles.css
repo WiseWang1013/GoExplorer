@@ -104,9 +104,39 @@ body.theme-dark .tab:hover { background: rgba(255,255,255,.1); }
 #omnibox-wrap:focus-within { background: var(--toolbar); border-color: var(--accent); box-shadow: 0 1px 6px rgba(26,115,232,.16); }
 .omni-icon { width: 16px; height: 16px; color: var(--muted); }
 #omnibox { flex: 1; min-width: 0; border: none; outline: none; background: transparent; height: 100%; padding: 0 8px; color: var(--text); }
-#engine-select-wrap { display: flex; align-items: center; gap: 3px; border-left: 1px solid var(--border); padding-left: 6px; flex: none; }
-#engine-badge { width: 19px; height: 19px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
-#engine-select { border: none; outline: none; background: transparent; color: var(--muted); max-width: 80px; cursor: pointer; font-size: 12px; }
+#engine-trigger {
+  -webkit-app-region: no-drag; display: flex; align-items: center; gap: 3px; height: 24px;
+  margin-left: 2px; padding: 0 4px 0 8px; border-left: 1px solid var(--border); border-radius: 0 12px 12px 0;
+  color: var(--muted); flex: none;
+}
+#engine-trigger:hover, #engine-trigger.open { background: var(--hover); color: var(--text); }
+#engine-badge { width: 20px; height: 20px; border-radius: 50%; background: #fff; object-fit: contain; padding: 2px; display: block; flex: none; box-shadow: 0 0 0 1px rgba(0,0,0,.08); }
+#engine-trigger .eng-caret { width: 12px; height: 12px; stroke-width: 2.2; opacity: .7; transition: transform .15s; }
+#engine-trigger.open .eng-caret { transform: rotate(180deg); }
+
+/* ---------- 搜索引擎下拉菜单（与浏览器主题一致的卡片） ---------- */
+.engine-menu {
+  position: absolute; z-index: 90; width: 284px; max-height: min(72vh, 500px); overflow-y: auto;
+  padding: 8px; background: var(--panel-bg); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: var(--shadow); color: var(--text);
+}
+.engine-menu::-webkit-scrollbar { width: 8px; }
+.engine-menu::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.engine-menu::-webkit-scrollbar-track { background: transparent; }
+.engine-item {
+  display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px 10px;
+  border-radius: 8px; color: var(--text); font-size: 13px; text-align: left;
+}
+.engine-item:hover { background: var(--hover); }
+.engine-item.selected { background: var(--accent-soft); font-weight: 600; }
+.engine-item .eng-ic {
+  width: 24px; height: 24px; border-radius: 6px; background: #fff; object-fit: contain;
+  padding: 2px; display: block; flex: none; box-shadow: 0 0 0 1px rgba(0, 0, 0, .08);
+}
+.engine-item .eng-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.engine-item .eng-check { width: 15px; height: 15px; color: var(--accent); opacity: 0; }
+.engine-item.selected .eng-check { opacity: 1; }
+.engine-menu-sep { height: 1px; margin: 6px 10px; background: var(--border); }
 .dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #ea4335; border: 1.5px solid var(--toolbar); }
 
 /* ---------- 下载面板 ---------- */
@@ -222,7 +252,7 @@ body.theme-dark .tab:hover { background: rgba(255,255,255,.1); }
 }
 .engine-card:hover { background: var(--hover); }
 .engine-card.selected { border-color: var(--accent); background: var(--accent-soft); }
-.engine-card .badge { width: 28px; height: 28px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; }
+.engine-card .badge { width: 30px; height: 30px; border-radius: 8px; background: #fff; object-fit: contain; padding: 3px; display: block; flex: none; box-shadow: 0 0 0 1px rgba(0,0,0,.08); }
 .engine-card .ename { font-size: 13px; }
 .engine-card .check { margin-left: auto; width: 16px; height: 16px; color: var(--accent); opacity: 0; }
 .engine-card.selected .check { opacity: 1; }
@@ -289,6 +319,38 @@ body.theme-dark .tab:hover { background: rgba(255,255,255,.1); }
 /* ==================== 插件 ==================== */
 #plugin-buttons { display: flex; align-items: center; gap: 2px; flex: none; }
 .plugin-btn.active { color: var(--accent); background: var(--accent-soft); }
+#btn-extensions { -webkit-app-region: no-drag; }
+#btn-extensions.open { background: var(--hover); color: var(--text); }
+
+/* ---------- 插件菜单（Edge 风格扩展面板） ---------- */
+.ext-panel {
+  position: absolute; top: 82px; right: 10px; width: 336px; max-height: calc(100vh - 100px);
+  background: var(--panel-bg); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow); z-index: 65; display: flex; flex-direction: column; overflow: hidden;
+}
+.ext-list { overflow-y: auto; padding: 8px; max-height: calc(100vh - 196px); }
+.ext-empty { padding: 22px 16px; text-align: center; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+.ext-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+  border-radius: 9px; text-align: left; color: var(--text);
+}
+.ext-row:hover { background: var(--hover); }
+.ext-row .ext-ic { width: 22px; height: 22px; flex: none; display: grid; place-items: center; color: var(--text); }
+.ext-row .ext-ic svg { width: 20px; height: 20px; color: currentColor; }
+.ext-row .ext-ic img { width: 22px; height: 22px; object-fit: contain; display: block; }
+.ext-row .ext-name { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ext-pin { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; color: var(--muted); flex: none; }
+.ext-pin:hover { background: rgba(127, 127, 127, .18); color: var(--text); }
+.ext-pin.pinned { color: var(--accent); }
+.ext-pin svg { width: 15px; height: 15px; }
+.ext-foot { border-top: 1px solid var(--border); padding: 6px 8px 8px; display: flex; flex-direction: column; gap: 1px; flex: none; }
+.ext-link {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+  border-radius: 8px; font-size: 13px; color: var(--text); text-align: left;
+}
+.ext-link:hover { background: var(--hover); }
+.ext-link svg { width: 17px; height: 17px; color: var(--muted); }
+.ext-link-sub { padding-left: 37px; }
 .plugin-store-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .plugin-search {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 11px;
@@ -447,3 +509,84 @@ body.theme-dark #app-logo { filter: invert(1); opacity: .8; }
 .privacy-actions .rec-count { margin-top: 0; }
 .about-logo-img { display: block; width: 56px; height: 56px; object-fit: contain; margin-bottom: 10px; }
 body.theme-dark .about-logo-img { filter: invert(1); }
+
+/* ==================== 下载：磁力任务 ==================== */
+.dl-tag {
+  display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; vertical-align: 1px;
+  font-size: 10px; font-weight: 600; line-height: 16px; color: var(--accent); background: var(--accent-soft);
+}
+.dl-bar.indeterminate > i {
+  width: 35% !important; position: relative; animation: dl-indet 1.2s ease-in-out infinite;
+}
+@keyframes dl-indet {
+  0% { margin-left: -35%; }
+  100% { margin-left: 100%; }
+}
+
+/* ==================== 插件查看器（查看类插件共用） ==================== */
+.plugin-viewer {
+  position: fixed; top: 84px; left: 0; right: 0; bottom: 0; z-index: 76;
+  display: flex; flex-direction: column; background: var(--panel-bg); color: var(--text);
+}
+.plugin-viewer.hidden { display: none; }
+.pv-head {
+  flex: none; height: 46px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 16px;
+  background: var(--toolbar); border-bottom: 1px solid var(--border);
+}
+.pv-head-icon { width: 20px; height: 20px; flex: none; display: grid; place-items: center; color: var(--accent); }
+.pv-head-icon svg { width: 18px; height: 18px; }
+.pv-head-icon .ge-default-icon { width: 18px; height: 18px; object-fit: contain; }
+.pv-title { font-size: 13px; font-weight: 600; flex: none; }
+.pv-sub { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+#pv-close { margin-left: auto; flex: none; }
+.pv-root { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+/* 查看类插件可复用的通用样式（类名以 pv- 开头，见插件文档） */
+.pv-bar {
+  flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 7px 12px; background: var(--toolbar); border-bottom: 1px solid var(--border);
+}
+.pv-btn {
+  border: 1px solid var(--border); background: var(--panel-bg); color: var(--text);
+  border-radius: 6px; padding: 4px 10px; font-size: 12px; line-height: 18px; cursor: pointer; font-family: inherit;
+}
+.pv-btn:hover { background: var(--hover); }
+.pv-btn.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.pv-btn:disabled { opacity: .5; cursor: default; }
+.pv-info { margin-left: auto; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pv-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.pv-body.center { display: flex; align-items: center; justify-content: center; padding: 24px; }
+.pv-pane { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+.pv-pre {
+  margin: 0; padding: 14px 16px; white-space: pre-wrap; word-break: break-word; tab-size: 2;
+  font: 12.5px/1.65 Consolas, "Cascadia Mono", "Courier New", monospace; color: var(--text); background: var(--panel-bg);
+}
+.pv-pre.nowrap { white-space: pre; word-break: normal; }
+.pv-checker {
+  background-color: #f3f3f3;
+  background-image: linear-gradient(45deg, #dedede 25%, transparent 25%, transparent 75%, #dedede 75%),
+    linear-gradient(45deg, #dedede 25%, transparent 25%, transparent 75%, #dedede 75%);
+  background-size: 20px 20px; background-position: 0 0, 10px 10px;
+}
+.pv-msg { padding: 48px 24px; text-align: center; color: var(--muted); font-size: 12.5px; line-height: 1.8; }
+.pv-msg b { display: block; color: var(--text); font-size: 14px; margin-bottom: 6px; }
+.pv-img { display: block; margin: 0 auto; transform-origin: top center; }
+.pv-media { display: block; margin: 24px auto; max-width: 92%; }
+
+/* 查看器：文本行号 / 代码高亮 */
+.pv-pre.no-ln .pv-ln { display: none; }
+.pv-line { display: flex; min-width: 0; }
+.pv-ln {
+  flex: none; min-width: 48px; padding: 0 14px 0 12px; text-align: right; color: var(--muted);
+  opacity: .65; user-select: none; border-right: 1px solid var(--border);
+}
+.pv-txt { flex: 1; min-width: 0; padding-left: 14px; white-space: pre-wrap; word-break: break-word; }
+.pv-pre.nowrap .pv-txt { white-space: pre; word-break: normal; }
+.pv-tk-key { color: #1a73e8; }
+.pv-tk-str { color: #188038; }
+.pv-tk-num { color: #c5221f; }
+.pv-tk-lit, .pv-tk-null { color: #9334e6; }
+body.theme-dark .pv-tk-key { color: #8ab4f8; }
+body.theme-dark .pv-tk-str { color: #81c995; }
+body.theme-dark .pv-tk-num { color: #f28b82; }
+body.theme-dark .pv-tk-lit, body.theme-dark .pv-tk-null { color: #d7aefb; }

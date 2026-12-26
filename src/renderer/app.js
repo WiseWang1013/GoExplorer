@@ -14,6 +14,7 @@ let config = {};
 let localeDict = {};
 let downloadTimer = null;
 let overlayOn = false;
+let popupMode = ''; // 当前打开的浮动菜单：'' | 'engine' | 'ext'
 let currentBookmarked = false;
 let currentZoom = 1;
 let currentFullscreen = false;
@@ -96,6 +97,17 @@ function init() {
     showSaveAsk(info && info.filename);
   }); } catch (e) { warn('onSaveAsk 失败', e.message); }
   try { api.onFocusAddress(() => { const o = $('#omnibox'); if (o) { o.focus(); o.select(); } }); } catch (e) {}
+  try { api.onToast((msg) => { if (msg) showToast(String(msg)); }); } catch (e) { warn('onToast 失败', e.message); }
+  try {
+    api.onPopupState((st) => {
+      popupMode = st && st.open ? String(st.mode || '') : '';
+      const eb = $('#btn-extensions');
+      if (eb) { eb.classList.toggle('open', popupMode === 'ext'); eb.setAttribute('aria-expanded', popupMode === 'ext' ? 'true' : 'false'); }
+      const et = $('#engine-trigger');
+      if (et) { et.classList.toggle('open', popupMode === 'engine'); et.setAttribute('aria-expanded', popupMode === 'engine' ? 'true' : 'false'); }
+    });
+  } catch (e) { warn('onPopupState 失败', e.message); }
+  try { api.onPopupEvent((ev) => { if (ev) handlePopupEvent(ev); }); } catch (e) { warn('onPopupEvent 失败', e.message); }
 
   // 3) 数据加载：逐步容错，任何一步失败都不阻断后续步骤
   (async () => {
@@ -265,6 +277,8 @@ function syncOverlayReset() {
   overlayOn = false;
   const ids = ['#settings-overlay', '#settings-panel', '#download-panel', '#bookmarks-panel'];
   ids.forEach((sel) => { const el = $(sel); if (el) el.classList.add('hidden'); });
+  try { if (api && popupMode) api.closePopup(); } catch (_) { /* ignore */ }
+  try { closePluginViewer(true); } catch (_) { /* ignore */ }
   hideSaveAsk();
   clearInterval(downloadTimer);
   downloadTimer = null;
@@ -284,12 +298,25 @@ function fmtTime(ts) {
 }
 
 // ---------- 搜索引擎 ----------
+function engineIconSrc(e) {
+  return '../../assets/engines/' + encodeURIComponent(e.icon || 'bing.png');
+}
+
+function engineBadgeHtml(e) {
+  return `<img class="eng-ic" src="${engineIconSrc(e)}" alt="" draggable="false">`;
+}
+
 function renderEngineSelect() {
-  const sel = $('#engine-select');
-  if (!sel) return;
-  sel.innerHTML = searchEngines.map((e) => `<option value="${e.id}">${escapeHtml(e.name)}</option>`).join('');
-  sel.value = defaultEngine;
   updateBadge();
+}
+
+async function setDefaultEngine(id) {
+  if (!searchEngines.some((e) => e.id === id)) return;
+  defaultEngine = id;
+  config.defaultSearchEngine = id;
+  try { await api.setConfig({ defaultSearchEngine: id }); } catch (e) { warn('保存默认搜索引擎失败', e.message); }
+  renderEngineSelect();
+  renderSearchEngines();
 }
 
 function updateBadge() {
@@ -297,8 +324,28 @@ function updateBadge() {
   if (!e) return;
   const badge = $('#engine-badge');
   if (!badge) return;
-  badge.textContent = e.icon;
-  badge.style.background = e.color;
+  badge.src = engineIconSrc(e);
+  const trigger = $('#engine-trigger');
+  if (trigger) trigger.title = `${t('settings.defaultSearch')}：${e.name}`;
+}
+
+function closeEngineMenu() {
+  // 关闭任意浮动菜单窗口（引擎下拉 / 插件菜单）
+  try { if (api && popupMode) api.closePopup(); } catch (_) {}
+}
+
+function toggleEngineMenu() {
+  const trigger = $('#engine-trigger');
+  if (!trigger) return;
+  const r = trigger.getBoundingClientRect();
+  const payload = {
+    right: r.right,
+    bottom: r.bottom,
+    dark: document.body.classList.contains('theme-dark'),
+    height: Math.min(500, searchEngines.length * 40 + 16),
+    items: searchEngines.map((e) => ({ id: e.id, name: e.name, icon: e.icon, selected: e.id === defaultEngine })),
+  };
+  try { api.togglePopup({ mode: 'engine', payload }); } catch (e) { warn('打开搜索引擎菜单失败', e.message); }
 }
 
 function renderSearchEngines() {
@@ -306,18 +353,12 @@ function renderSearchEngines() {
   if (!grid) return;
   grid.innerHTML = searchEngines.map((e) => `
     <div class="engine-card ${e.id === defaultEngine ? 'selected' : ''}" data-id="${e.id}" title="${escapeHtml(e.url)}">
-      <span class="badge" style="background:${e.color}">${escapeHtml(e.icon)}</span>
+      <img class="badge" src="${engineIconSrc(e)}" alt="" draggable="false">
       <span class="ename">${escapeHtml(e.name)}</span>
       <svg class="check" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
     </div>`).join('');
   grid.querySelectorAll('.engine-card').forEach((el) => {
-    el.addEventListener('click', async () => {
-      defaultEngine = el.dataset.id;
-      try { await api.setConfig({ defaultSearchEngine: defaultEngine }); } catch (e) { warn(e.message); }
-      config.defaultSearchEngine = defaultEngine;
-      renderSearchEngines();
-      renderEngineSelect();
-    });
+    el.addEventListener('click', () => setDefaultEngine(el.dataset.id));
   });
 }
 
@@ -329,12 +370,14 @@ const CLOCK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 function closeBookmarksPanel() {
   const panel = $('#bookmarks-panel');
   if (panel) panel.classList.add('hidden');
-  if (isHidden('#settings-panel') && isHidden('#download-panel')) setOverlay(false);
+  if (isHidden('#settings-panel') && isHidden('#download-panel') && isHidden('#ext-panel')) setOverlay(false);
 }
 
 function openBookmarksPanel() {
   closeSettings();
   closeDownloadPanel();
+  closeExtPanel(true);
+  closeEngineMenu(true);
   const panel = $('#bookmarks-panel');
   if (!panel) return;
   panel.classList.remove('hidden');
@@ -517,7 +560,7 @@ async function refreshDownloadHistory() {
     const meta = [st, fmtSize(d.totalSize), ts ? fmtTime(new Date(ts).getTime()) : ''].filter(Boolean).join(' · ');
     return `<div class="dl-hist-item" data-id="${escapeHtml(d.id)}" title="${escapeHtml(d.savePath || d.url || '')}">
       <div class="dl-hist-main">
-        <div class="dl-hist-name">${escapeHtml(d.filename || d.url || d.id)}</div>
+        <div class="dl-hist-name">${escapeHtml(d.filename || d.url || d.id)}${d.isTorrent ? `<span class="dl-tag">${escapeHtml(t('download.torrent'))}</span>` : ''}</div>
         <div class="dl-hist-meta">${escapeHtml(meta)}${d.savePath ? ' · ' + escapeHtml(t('download.savedTo')) + ' ' + escapeHtml(d.savePath) : ''}</div>
       </div>
       <div class="dl-hist-actions">
@@ -631,6 +674,8 @@ function applyUpdateState(s) {
 // ---------- 设置面板 ----------
 function openSettings() {
   closeDownloadPanel();
+  closeExtPanel(true);
+  closeEngineMenu(true);
   const bm = $('#bookmarks-panel'); if (bm) bm.classList.add('hidden');
   const ov = $('#settings-overlay'), panel = $('#settings-panel');
   if (!ov || !panel) return;
@@ -647,7 +692,7 @@ function closeSettings() {
   const ov = $('#settings-overlay'), panel = $('#settings-panel');
   if (ov) ov.classList.add('hidden');
   if (panel) panel.classList.add('hidden');
-  if (isHidden('#download-panel') && isHidden('#bookmarks-panel')) setOverlay(false);
+  if (isHidden('#download-panel') && isHidden('#bookmarks-panel') && isHidden('#ext-panel')) setOverlay(false);
 }
 
 function refreshSettings() {
@@ -702,18 +747,22 @@ async function refreshDownloads() {
     return;
   }
   box.innerHTML = list.map((d) => {
+    const isTorrent = !!d.isTorrent;
+    const fetching = isTorrent && !(d.totalSize > 0) && (d.status === 'downloading' || d.status === 'queued');
     const pct = d.totalSize > 0 ? Math.min(100, Math.round((d.downloaded / d.totalSize) * 100)) : 0;
     const extra = d.status === 'downloading' ? ` · ${fmtSize(d.speed)}/s` : '';
     const detail = d.status === 'error' ? ` · ${escapeHtml(d.error || '')}` : '';
+    const statusLabel = fetching ? t('download.torrentMeta') : t('download.status.' + d.status);
+    const sizeText = fetching ? fmtSize(d.downloaded || 0) : `${fmtSize(d.downloaded)} / ${fmtSize(d.totalSize)}`;
     let actions = '';
     if (d.status === 'downloading' || d.status === 'queued') actions = `<button data-act="pause" data-id="${d.id}">${escapeHtml(t('download.action.pause'))}</button>`;
     else if (d.status === 'paused' || d.status === 'error') actions = `<button data-act="resume" data-id="${d.id}">${escapeHtml(t('download.action.resume'))}</button>`;
     if (d.status === 'completed') actions += `<button data-act="open" data-id="${d.id}">${escapeHtml(t('download.action.open'))}</button>`;
     actions += `<button data-act="cancel" data-id="${d.id}">${escapeHtml(t('download.action.cancel'))}</button>`;
     return `<div class="dl-item">
-      <div class="dl-top"><span class="dl-name" title="${escapeHtml(d.savePath)}">${escapeHtml(d.filename)}</span><span class="dl-size">${fmtSize(d.downloaded)} / ${fmtSize(d.totalSize)}</span></div>
-      <div class="dl-status"><span>${escapeHtml(t('download.status.' + d.status))}${extra}${detail}</span><span>${pct}%</span></div>
-      <div class="dl-bar"><i style="width:${pct}%;background:${d.status === 'error' ? '#ea4335' : 'var(--accent)'}"></i></div>
+      <div class="dl-top"><span class="dl-name" title="${escapeHtml(d.savePath)}">${escapeHtml(d.filename)}${isTorrent ? `<span class="dl-tag">${escapeHtml(t('download.torrent'))}</span>` : ''}</span><span class="dl-size">${sizeText}</span></div>
+      <div class="dl-status"><span>${escapeHtml(statusLabel)}${extra}${detail}</span><span>${fetching ? '' : pct + '%'}</span></div>
+      <div class="dl-bar${fetching ? ' indeterminate' : ''}"><i style="width:${pct}%;background:${d.status === 'error' ? '#ea4335' : 'var(--accent)'}"></i></div>
       <div class="dl-actions">${actions}</div>
     </div>`;
   }).join('');
@@ -734,7 +783,7 @@ async function refreshDownloads() {
 
 // ---------- 下载面板：自动粘贴链接并下载 ----------
 function isDownloadable(text) {
-  return /^https?:\/\/\S+$/i.test((text || '').trim());
+  return /^(https?:\/\/|magnet:\?)\S+$/i.test((text || '').trim());
 }
 
 async function autoPasteLink(silent) {
@@ -776,7 +825,7 @@ function closeDownloadPanel() {
   }
   clearInterval(downloadTimer);
   downloadTimer = null;
-  if (isHidden('#settings-panel') && isHidden('#bookmarks-panel')) setOverlay(false);
+  if (isHidden('#settings-panel') && isHidden('#bookmarks-panel') && isHidden('#ext-panel')) setOverlay(false);
 }
 
 // 打开下载面板（不切换：面板已打开时保持）
@@ -786,6 +835,8 @@ function openDownloadPanel() {
   if (ov) ov.classList.add('hidden');
   if (sp) sp.classList.add('hidden');
   if (bm) bm.classList.add('hidden');
+  closeExtPanel(true);
+  closeEngineMenu(true);
   const panel = $('#download-panel');
   if (!panel) return;
   panel.classList.remove('hidden');
@@ -846,6 +897,11 @@ function on(sel, evt, fn) {
 function bindEvents() {
   // 标签与导航
   on('#new-tab', 'click', () => api.newTab());
+  // 插件查看器关闭：按钮 + Esc
+  on('#pv-close', 'click', () => closePluginViewer());
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && activeViewer) { e.preventDefault(); closePluginViewer(); }
+  });
   on('#btn-back', 'click', () => api.back());
   on('#btn-forward', 'click', () => api.forward());
   on('#btn-home', 'click', () => api.home());
@@ -859,13 +915,10 @@ function bindEvents() {
     });
     box.addEventListener('focus', () => box.select());
   }
-  on('#engine-select', 'change', (e) => {
-    defaultEngine = e.target.value;
-    api.setConfig({ defaultSearchEngine: defaultEngine }).catch(() => {});
-    config.defaultSearchEngine = defaultEngine;
-    renderSearchEngines();
-    updateBadge();
-  });
+  on('#engine-trigger', 'click', (e) => { e.stopPropagation(); toggleEngineMenu(); });
+
+  // 插件菜单（Edge 风格浮动窗口）
+  on('#btn-extensions', 'click', (e) => { e.stopPropagation(); toggleExtPanel(); });
 
   // 下载按钮
   on('#btn-download', 'click', toggleDownloadPanel);
@@ -1059,6 +1112,11 @@ let pluginCatalogLoaded = false;
 let pluginCatalogLoading = false;
 let pluginInstallingId = '';
 const pluginSettingListeners = {}; // pluginId -> [fn]
+const pluginToolbar = {}; // pluginId -> { icon, title, onClick, btn }  插件注册的工具栏动作
+const EXT_PIN_KEY = 'ge.ext.pinned';
+let pinnedPlugins = [];
+try { pinnedPlugins = JSON.parse(localStorage.getItem(EXT_PIN_KEY) || '[]'); } catch (_) { pinnedPlugins = []; }
+if (!Array.isArray(pinnedPlugins)) pinnedPlugins = [];
 
 // 所有应用/插件/界面默认图标统一为 Go Explorer 标志（assets/logo.png）
 const PLUGIN_DEFAULT_ICON = '<img class="ge-default-icon" src="../../assets/logo.png" alt="" draggable="false">';
@@ -1089,8 +1147,8 @@ function installedEntry(id) {
 
 function addPluginButton(pid, opts) {
   const o = opts || {};
-  const box = $('#plugin-buttons');
-  if (!box) return { remove() {}, setActive() {}, setTitle() {} };
+  const old = pluginToolbar[pid];
+  if (old && old.btn && old.btn.parentNode) old.btn.parentNode.removeChild(old.btn);
   const btn = document.createElement('button');
   btn.className = 'icon-btn plugin-btn';
   btn.dataset.plugin = pid;
@@ -1104,11 +1162,187 @@ function addPluginButton(pid, opts) {
       showToast(t('plugins.failed', (e && e.message) || String(e)));
     }
   });
-  box.appendChild(btn);
+  pluginToolbar[pid] = { icon: o.icon || '', title: String(o.title || pid), onClick: typeof o.onClick === 'function' ? o.onClick : null, btn };
+  syncPinnedButtons();
+  renderExtPanel();
   return {
-    remove() { try { btn.remove(); } catch (_) {} },
+    remove() {
+      if (pluginToolbar[pid] && pluginToolbar[pid].btn === btn) delete pluginToolbar[pid];
+      try { btn.remove(); } catch (_) {}
+      syncPinnedButtons();
+      renderExtPanel();
+    },
     setTitle(title) { if (title != null) btn.title = String(title); },
     setActive(on) { btn.classList.toggle('active', !!on); },
+  };
+}
+
+// ==================== 插件菜单（Edge 风格扩展面板） ====================
+function savePinnedPlugins() {
+  try { localStorage.setItem(EXT_PIN_KEY, JSON.stringify(pinnedPlugins)); } catch (_) {}
+}
+
+function syncPinnedButtons() {
+  const box = $('#plugin-buttons');
+  if (!box) return;
+  // 把已固定插件的按钮挂到工具栏，其余收进统一插件菜单
+  for (const pid of Object.keys(pluginToolbar)) {
+    const b = pluginToolbar[pid] && pluginToolbar[pid].btn;
+    if (!b) continue;
+    if (pinnedPlugins.indexOf(pid) >= 0) {
+      if (b.parentNode !== box) box.appendChild(b);
+    } else if (b.parentNode) {
+      b.parentNode.removeChild(b);
+    }
+  }
+}
+
+const PIN_SVG = '<svg viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 01-1.11 1.79l-1.78.9A2 2 0 005 15.24V16a1 1 0 001 1h12a1 1 0 001-1v-.76a2 2 0 00-1.11-1.79l-1.78-.9A2 2 0 0115 10.76V7a1 1 0 011-1 2 2 0 000-4H8a2 2 0 000 4 1 1 0 011 1z"/></svg>';
+
+function togglePin(pid) {
+  const i = pinnedPlugins.indexOf(pid);
+  if (i >= 0) pinnedPlugins.splice(i, 1);
+  else pinnedPlugins.push(pid);
+  savePinnedPlugins();
+  syncPinnedButtons();
+  renderExtPanel();
+}
+
+async function runPluginAction(pid) {
+  const tb = pluginToolbar[pid];
+  if (!tb || typeof tb.onClick !== 'function') return;
+  try { await tb.onClick(); } catch (e) {
+    warn('插件按钮出错 ' + pid, e && e.message);
+    showToast(t('plugins.failed', (e && e.message) || String(e)));
+  }
+}
+
+function buildExtPayload() {
+  const installed = (pluginRuntime.installed || []);
+  const items = installed.map((it) => {
+    const m = it.manifest;
+    const id = String(m.id);
+    const tb = pluginToolbar[id];
+    // 优先使用插件自带图标，其次用插件注册按钮时的图标，最后回退到统一的 Ge 标志
+    const icon = (m.icon && sanitizeSvg(m.icon)) || (tb && tb.icon && sanitizeSvg(tb.icon)) || PLUGIN_DEFAULT_ICON;
+    return {
+      id,
+      name: pluginName(m),
+      desc: pluginDesc(m) || '',
+      icon,
+      pinned: pinnedPlugins.indexOf(id) >= 0,
+    };
+  });
+  return {
+    dark: document.body.classList.contains('theme-dark'),
+    height: Math.min(520, Math.max(140, 16 + Math.max(items.length, 1) * 40 + 88)),
+    items,
+    texts: {
+      manage: t('ext.manage'),
+      getMore: t('ext.getMore'),
+      empty: t('ext.empty'),
+      pin: t('ext.pin'),
+      unpin: t('ext.unpin'),
+    },
+  };
+}
+
+function renderExtPanel() {
+  if (popupMode !== 'ext') return;
+  try { api.updateExtPopup(buildExtPayload()); } catch (_) { /* ignore */ }
+}
+
+function openExtPanel() {
+  const btn = $('#btn-extensions');
+  if (!btn) return;
+  if (!isHidden('#settings-panel')) closeSettings();
+  if (!isHidden('#download-panel')) closeDownloadPanel();
+  if (!isHidden('#bookmarks-panel')) closeBookmarksPanel();
+  if (popupMode === 'engine') closeEngineMenu();
+  const r = btn.getBoundingClientRect();
+  const payload = Object.assign(buildExtPayload(), { right: r.right, bottom: r.bottom });
+  try { api.togglePopup({ mode: 'ext', payload }); } catch (e) { warn('打开插件菜单失败', e.message); }
+}
+
+function closeExtPanel(silent) {
+  try { if (api && popupMode) api.closePopup(); } catch (_) { /* ignore */ }
+}
+
+function toggleExtPanel() {
+  if (popupMode === 'ext') { try { api.closePopup(); } catch (_) { /* ignore */ } return; }
+  openExtPanel();
+}
+
+function handlePopupEvent(ev) {
+  const type = String(ev.type || '');
+  if (type === 'pick-engine') {
+    setDefaultEngine(String(ev.id || ''));
+    return;
+  }
+  if (type === 'ext-pin') {
+    togglePin(String(ev.id || ''));
+    return;
+  }
+  if (type === 'ext-action') {
+    const id = String(ev.id || '');
+    if (!pluginToolbar[id]) { openSettings(); switchSection('plugins'); return; }
+    runPluginAction(id);
+    return;
+  }
+  if (type === 'ext-manage' || type === 'ext-store') {
+    openSettings();
+    switchSection('plugins');
+    if (type === 'ext-store') {
+      const sec = document.querySelector('.sp-section[data-section="plugins"]');
+      if (sec) sec.scrollTop = 0;
+      const ps = $('#plugin-search');
+      if (ps) { try { ps.focus(); ps.scrollIntoView({ block: 'center' }); } catch (_) {} }
+    }
+  }
+}
+
+// ==================== 插件查看器（查看类插件的统一展示壳） ====================
+// 插件通过 api.viewer.open() 打开一个覆盖工具栏以下区域的查看容器，在容器 root 内自行构建界面，
+// 可复用 styles.css 中 pv-bar / pv-btn / pv-info / pv-body / pv-pane / pv-pre / pv-checker 等公共类。
+let activeViewer = null; // { pid, onClose, el }
+
+function closePluginViewer(silent) {
+  const cur = activeViewer;
+  if (!cur) return;
+  activeViewer = null;
+  try { if (typeof cur.onClose === 'function') cur.onClose(); } catch (e) { warn('查看器关闭回调出错', e && e.message); }
+  const el = $('#plugin-viewer');
+  if (el) el.classList.add('hidden');
+  const root = $('#pv-root'); if (root) root.innerHTML = '';
+  const icon = $('#pv-icon'); if (icon) icon.innerHTML = '';
+  const sub = $('#pv-sub'); if (sub) sub.textContent = '';
+  if (!silent && isHidden('#settings-panel') && isHidden('#download-panel') && isHidden('#bookmarks-panel')) setOverlay(false);
+}
+
+function openPluginViewer(pid, opts) {
+  const o = opts || {};
+  if (activeViewer) closePluginViewer(true);
+  // 关闭其它面板，避免互相遮挡
+  if (!isHidden('#settings-panel')) closeSettings();
+  if (!isHidden('#bookmarks-panel')) closeBookmarksPanel();
+  if (!isHidden('#download-panel')) closeDownloadPanel();
+  const el = $('#plugin-viewer');
+  if (!el) return null;
+  activeViewer = { pid, onClose: typeof o.onClose === 'function' ? o.onClose : null };
+  const iconEl = $('#pv-icon'); if (iconEl) iconEl.innerHTML = sanitizeSvg(o.icon) || PLUGIN_DEFAULT_ICON;
+  const titleEl = $('#pv-title'); if (titleEl) titleEl.textContent = String(o.title || '查看器');
+  const subEl = $('#pv-sub'); if (subEl) subEl.textContent = String(o.subtitle || '');
+  const root = $('#pv-root');
+  if (root) root.innerHTML = '';
+  el.classList.remove('hidden');
+  setOverlay(true);
+  return {
+    root,
+    setTitle: (text) => { if (titleEl) titleEl.textContent = String(text == null ? '' : text); },
+    setSubtitle: (text) => { if (subEl) subEl.textContent = String(text == null ? '' : text); },
+    setIcon: (svg) => { if (iconEl) iconEl.innerHTML = sanitizeSvg(svg) || PLUGIN_DEFAULT_ICON; },
+    close: () => { if (activeViewer && activeViewer.pid === pid) closePluginViewer(); },
+    isOpen: () => !!(activeViewer && activeViewer.pid === pid),
   };
 }
 
@@ -1154,6 +1388,12 @@ function createPluginApi(manifest) {
     styles: {
       setPageCSS: (css) => { api.setPluginPageCSS(pid, String(css == null ? '' : css)).catch(() => {}); },
     },
+    viewer: {
+      // 弹出系统文件选择框并读取文件：{ ok, name, ext, size, mime, dataUrl, text } 或 { canceled: true }
+      pickFile: (opts) => api.pickFile(opts || {}),
+      // 打开查看器容器：返回 { root, setTitle, setSubtitle, setIcon, close, isOpen }
+      open: (opts) => openPluginViewer(pid, opts || {}),
+    },
   };
   return apiObj;
 }
@@ -1162,6 +1402,7 @@ function applyPluginRuntime(rt) {
   pluginRuntime = rt && typeof rt === 'object' ? rt : { source: 'auto', plugins: [], installed: [] };
   const box = $('#plugin-buttons');
   if (box) box.innerHTML = '';
+  for (const k of Object.keys(pluginToolbar)) delete pluginToolbar[k];
   for (const p of (pluginRuntime.plugins || [])) {
     try {
       // 插件入口在渲染进程内以受限 api 对象运行
@@ -1172,6 +1413,8 @@ function applyPluginRuntime(rt) {
       showToast(t('plugins.failed', (p.manifest && p.manifest.name || '') + ': ' + ((e && e.message) || e)));
     }
   }
+  syncPinnedButtons();
+  renderExtPanel();
   const srcSel = $('#plugin-source');
   if (srcSel && pluginRuntime.source) srcSel.value = pluginRuntime.source;
   renderInstalledPlugins();

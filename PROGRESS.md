@@ -108,3 +108,33 @@
 - **修复**：`src/preload/newtab.js` 的 `newtabAPI` 暴露 `go(input)` → `nav:go`；`src/shared/newtab-template.js` 搜索提交优先 `api.go(q)` 走主进程 `navigate()`（实时读 `getConfig().defaultSearchEngine`），与地址栏统一；保留本地回退。
 - **验证**：CDP 覆盖真实场景——Bing 时打开标签页→改 Google→旧标签页搜索，实际跳转 `google.com/search?q=openai`（固化模板仍 Bing 但未被使用），PASS；源码版与打包版均通过且零崩溃；完整 e2e 回归通过。
 - **重构建/发布**：三变体 zip + 四类安装包全部重建（16:35–16:36），manifest sha256 更新；覆盖安装到 D://Go Explorer，桌面与开始菜单快捷方式重建；桌面两个安装包已替换；GitHub/Gitee Release 附件重传完成（各 8 个）；代码提交 `6428afa` 已推送两端。
+
+---
+
+## 2026-12-26：搜索引擎选择器翻新 + Edge 风格插件菜单 + 数据全部迁入应用目录（1.0.0-beta.2）
+
+### 1. 搜索引擎选择器（独立浮动窗口）
+- 旧 DOM 下拉被原生 `WebContentsView` 遮挡，遮罩隐藏网页又会造成页面空白。改为**独立的无边框透明 `BrowserWindow`**（`parent: mainWindow, frame: false, transparent: true, skipTaskbar: true, hasShadow: false`），加载 `src/renderer/popup.html` + `src/preload/popup.js`（`window.gePopup.send`）。
+- 主进程 `openPopup/closePopup/updatePopup`：按 `screen.getDisplayMatching(mb).workArea` 定位并夹取屏幕边界（`electron.screen` 只能在 `app.whenReady()` 后访问）；弹窗 `blur` 自动关闭；主窗口 `resize/move/minimize/maximize/unmaximize/fullscreen/closed` 时关闭弹窗；`popupLastClosedMode/At` 300ms 防抖避免“关闭后按钮 click 立刻重开”；`closePopup()` 触发 `ui:popup-state`，渲染端同步按钮 `.open`/`aria-expanded`。
+- 弹窗样式跟随浏览器主题（`:root` 浅色 / `body.dark` 深色，`--panel-bg/--border/--text/--muted/--hover/--accent`），不再固定深紫；弹出时**不再隐藏网页视图**，主界面保持可见。
+- 搜索引擎扩至 **31 个**：Google、Bing、DuckDuckGo、Brave、Yahoo!、Yandex、百度、Cốc Cốc、Daum、Ecosia、Freespoke、Info.com、Kagi、Karma Search、Lilo、Mojeek、Nona、OceanHero、Perplexity、PrivacyWall、Quendu、Qwant、Seznam.cz、Startpage、WWF Panda Search、Yep、You.com、네이버、SearX、Wikipedia、Bing 中国版（默认仍 `bing`）。
+- 每个引擎带**官方原色图标**：`src/shared/search-engines.js` 新增 `icon` 字段，图标存放 `assets/engines/*.png`（Freespoke/Info.com 为 svg），来源 simple-icons / @iconify-json/logos / favicon.im，统一处理为 64px 透明 PNG（约 216 KB）。地址栏触发按钮、弹窗列表、设置→搜索引擎卡片全部使用原色图标。
+
+### 2. Edge 风格插件菜单
+- 工具栏不再常驻一排插件按钮：`addPluginButton(pid, opts)` 仅登记 `pluginToolbar[pid]` 并创建隐藏按钮；只有 `pinnedPlugins`（`localStorage['ge.ext.pinned']`）里的插件由 `syncPinnedButtons()` 显示在 `#plugin-buttons`。
+- 新增拼图图标按钮 `#btn-extensions`，点击打开同一套浮动窗口的插件模式：每行「图标 + 名称 + 固定图钉」，底部「管理插件 / 获取更多插件」。点击行执行插件动作；点图钉固定/取消固定且弹窗保持打开；"管理插件/获取更多" 关闭弹窗并跳到设置→插件页。
+- 新增 i18n：`ext.menu/title/manage/getMore/empty/pin/unpin/more`。
+
+### 3. 数据与缓存全部放进应用目录
+- `src/main/index.js` 启动最顶部（`app.whenReady()` 前）：打包版 `userData/sessionData/crashDumps` 全部指向 `<安装目录>/data`；源码运行指向 `<项目>/data`；仅 `GOEXPLORER_DEMO=1` 时使用临时目录。
+- 安装器 `installer/native/Core.cs` 的 `HistoryFile()` 从 `%APPDATA%\Go Explorer` 改为 `C:\ProgramData\Go Explorer\installed-dirs.txt`（卸载时按记录恢复已安装目录）。
+- 数据迁移：`%APPDATA%\go-explorer` 的 `config.json/bookmarks.json/history.json/plugins/plugins-state.json/downloads/` 全部移入 `D:\Go Explorer\data`（`config.json` 的 `downloadDir` 改为 `D:/Go Explorer/data/downloads`），随后删除 `%APPDATA%\go-explorer`、`%APPDATA%\Go Explorer`、`%APPDATA%\go-explorer-setup`；复查 `%APPDATA%`/`%LOCALAPPDATA%` 无任何 go-explorer 目录（仅保留开始菜单快捷方式目录）。
+- `.gitignore` 增加 `data/`（源码运行的运行期数据不入库）。
+
+### 4. 图标统一
+- 以 `D:\GoExplorer.png` 为唯一图标源：`assets/logo.png`（原图）、`assets/icon.png`（256×256）、`assets/app.ico`（多尺寸）、`installer/icon.ico`；主窗口图标、窗口内 logo、插件默认图标、关于页、新标签页均引用 `assets/logo.png` 或 `app.ico`。构建命令：`node scripts/make-icon.js "D:/GoExplorer.png"`。
+
+### 5. 构建、安装与验证
+- 全量重建 beta.2：3 个变体 zip + 联网 Setup + 3 个离线 Setup；覆盖安装到 `D:\Go Explorer`（`.goexplorer-install.json` version `1.0.0-beta.2`）。
+- 打包版 CDP 验证通过：数据写入 `D:\Go Explorer\data`、AppData 零新增；`#engine-badge=google.png`；弹窗打开后主窗口页面保持显示；31 个引擎 0 破图、点击 DuckDuckGo → 配置与徽标同步更新，切回 Google 成功；插件弹窗 10 项（含迁移的 copy-link-md/page-dark）、固定后工具栏出现按钮且弹窗保持打开、点击 JSON 查看器行成功打开 `sample.json`（203 B · 14 行，高亮渲染正常）；弹窗 6 秒以上保持打开；结束后进程全部结束。
+- 桌面安装包：`D:\GoExplorer-Setup-1.0.0-beta.2.exe`、`D:\GoExplorer-Setup-1.0.0-beta.2-Offline-x64.exe`（旧 beta.1 已删除）；`dist-packages/` 旧 beta.1 已清理。

@@ -18,7 +18,8 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const DIST = path.join(ROOT, 'dist-packages');
 const PARTS_DIR = path.join(ROOT, 'build-cache', 'gitee-parts');
-const TAG = 'v1.0.0-beta.1';
+const VERSION = require(path.join(ROOT, 'package.json')).version;
+const TAG = 'v' + VERSION;
 const GH_REPO = 'WiseWang1013/GoExplorer';
 const GT_REPO = 'WiseWang1013/go-explorer';
 const GITEE_DIRECT_LIMIT = 100000000;
@@ -32,7 +33,7 @@ const forceGitee = argv.includes('--force-gitee');
 const cleanGitee = argv.includes('--clean-gitee');
 const pruneGithub = argv.includes('--prune-github');
 
-const RELEASE_BODY = `# Go Explorer 1.0.0 Beta (v1.0.0-beta.1)
+const RELEASE_BODY = `# Go Explorer 1.0.0 Beta (v${VERSION})
 
 多架构的 Windows 浏览器测试版，全部采用 **Chromium（Blink）内核**，每个包都自带内核，不依赖电脑上已装的浏览器。
 
@@ -40,13 +41,13 @@ const RELEASE_BODY = `# Go Explorer 1.0.0 Beta (v1.0.0-beta.1)
 
 | 文件 | 平台 | 内核 | 说明 |
 |---|---|---|---|
-| \`GoExplorer-Setup-1.0.0-beta.1.exe\` | 统一安装向导（联网版，约 0.9MB） | — | 自选 Gitee / GitHub 下载源，在线下载所选版本并安装 / 卸载，**支持 Windows XP – 11** |
-| \`GoExplorer-Setup-1.0.0-beta.1-Offline-x64.exe\` | 标准版 x64 离线安装包（约 156MB） | Chromium | **无需联网**，双击即可离线安装标准版 |
-| \`GoExplorer-Setup-1.0.0-beta.1-Offline-x86.exe\` | 轻量版 x86 离线安装包（约 93MB） | Chromium | 无需联网，适合老旧 32 位电脑 |
-| \`GoExplorer-Setup-1.0.0-beta.1-Offline-Win7x64.exe\` | 兼容版 x64 离线安装包（约 98MB） | Chromium | 无需联网，专为 Windows 7 / 8 / 8.1 优化 |
-| \`GoExplorer-1.0.0-beta.1-win-x64-chromium.zip\` | 标准版 x64（Win10 / 11） | Blink (Chromium) | 免安装压缩包（Electron 45.8.2 内嵌内核） |
-| \`GoExplorer-1.0.0-beta.1-win-x86-chromium.zip\` | 轻量版 x86（Win7 ~ 11） | Blink (Chromium) | 32 位，体积更小（Electron 22.3.27） |
-| \`GoExplorer-1.0.0-beta.1-win7x64-chromium.zip\` | 兼容版 x64（Win7 / 8 / 8.1） | Blink (Chromium) | 老系统兼容包（Electron 22.3.27） |
+| \`GoExplorer-Setup-${VERSION}.exe\` | 统一安装向导（联网版，约 0.9MB） | — | 自选 Gitee / GitHub 下载源，在线下载所选版本并安装 / 卸载，**支持 Windows XP – 11** |
+| \`GoExplorer-Setup-${VERSION}-Offline-x64.exe\` | 标准版 x64 离线安装包（约 156MB） | Chromium | **无需联网**，双击即可离线安装标准版 |
+| \`GoExplorer-Setup-${VERSION}-Offline-x86.exe\` | 轻量版 x86 离线安装包（约 93MB） | Chromium | 无需联网，适合老旧 32 位电脑 |
+| \`GoExplorer-Setup-${VERSION}-Offline-Win7x64.exe\` | 兼容版 x64 离线安装包（约 98MB） | Chromium | 无需联网，专为 Windows 7 / 8 / 8.1 优化 |
+| \`GoExplorer-${VERSION}-win-x64-chromium.zip\` | 标准版 x64（Win10 / 11） | Blink (Chromium) | 免安装压缩包（Electron 45.8.2 内嵌内核） |
+| \`GoExplorer-${VERSION}-win-x86-chromium.zip\` | 轻量版 x86（Win7 ~ 11） | Blink (Chromium) | 32 位，体积更小（Electron 22.3.27） |
+| \`GoExplorer-${VERSION}-win7x64-chromium.zip\` | 兼容版 x64（Win7 / 8 / 8.1） | Blink (Chromium) | 老系统兼容包（Electron 22.3.27） |
 | \`manifest.json\` | — | — | 版本清单（文件名 / 大小 / SHA-256 / 平台 / 内核 / 版本类型） |
 
 ## 三种版本
@@ -62,12 +63,19 @@ const RELEASE_BODY = `# Go Explorer 1.0.0 Beta (v1.0.0-beta.1)
 - 浏览器内置插件商店（设置 → 插件），自动搜索 GitHub / Gitee 插件仓库，可自选下载源；
 - 插件仓库：[GitHub WiseWang1013/go-explorer-plugins](https://github.com/WiseWang1013/go-explorer-plugins) · [Gitee WiseWang1013/go-explorer-plugins](https://gitee.com/WiseWang1013/go-explorer-plugins)；
 - 插件安装后以「内嵌」方式接入浏览器（工具栏按钮、页面样式、剪贴板等），插件设置自动整合进浏览器「设置 → 插件」，支持启用 / 停用 / 卸载；
-- 内置示例插件：**复制为 Markdown 链接**、**网页深色模式**（可调强度 / 保护图片视频）；
+- 当前插件（10 个）：**复制为 Markdown 链接**、**网页深色模式**，以及 8 个查看类插件 —— **HTML / PDF / SVG / 图片 / Markdown / JSON / 文本·代码 / 音视频** 查看器；
 - 插件规范与模板见仓库 \`docs/PLUGIN-SPEC.md\` 和 \`plugins/template/\`。
+
+## 1.0.0-beta.2 更新
+
+- **下载支持磁力链接（magnet:）**：地址栏 / 新标签页搜索框粘贴 magnet:?xt=urn:btih:… 回车，或点击网页里的磁力链接，都会交给内置下载服务走 BitTorrent 下载；下载面板显示「磁力」标记、解析种子信息、进度 / 速度，可暂停 / 继续 / 移除，完成后文件自动整理到下载目录；支持单文件与多文件种子。
+- **新增 8 个查看类插件**（在插件商店安装）：HTML 文件查看器、PDF 阅读器、SVG 矢量图查看器、图片查看器、Markdown 阅读器、JSON 查看器、文本 / 代码查看器、音视频播放器；统一使用浏览器内置「插件查看器」覆盖层，风格与浏览器一致。
+- 插件框架新增 api.viewer（pickFile 读取用户选择的本地文件、open 打开查看器容器），插件仓库同步更新规范与《插件开发指南》。
+- 继续 Beta：版本号由 1.0.0-beta.1 递增至 1.0.0-beta.2。
 
 ## 使用方式
 
-1. 联网安装：下载 \`GoExplorer-Setup-1.0.0-beta.1.exe\`（约 0.9MB），选择版本与下载源（自动 / Gitee / GitHub），点击「下载并安装」；
+1. 联网安装：下载 \`GoExplorer-Setup-${VERSION}.exe\`（约 0.9MB），选择版本与下载源（自动 / Gitee / GitHub），点击「下载并安装」；
 2. 离线安装：下载对应离线安装包（\`...-Offline-*.exe\`），双击后直接点「立即安装」，全程无需联网；
 3. 卸载：安装向导顶部切到「卸载」选择已安装版本，或使用安装目录里的 \`Uninstall Go Explorer.cmd\`，或从 Windows“已安装的应用”卸载。
 

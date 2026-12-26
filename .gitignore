@@ -20,3 +20,6 @@ installer/manifest.json
 
 installer/native/bin/
 installer/native/obj/
+
+# runtime data dir (source run)
+data/

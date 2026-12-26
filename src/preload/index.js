@@ -50,6 +50,13 @@ contextBridge.exposeInMainWorld('goExplorer', {
   getUpdateState: () => call('update:state'),
   onUpdateState: (cb) => listen('update:state', cb),
 
+  // 浮动菜单窗口（搜索引擎下拉 / 插件菜单，独立小窗浮在网页上方）
+  togglePopup: (req) => send('popup:toggle', req),
+  closePopup: () => send('popup:close'),
+  updateExtPopup: (payload) => send('popup:update', payload),
+  onPopupState: (cb) => listen('ui:popup-state', cb),
+  onPopupEvent: (cb) => listen('ui:popup-event', cb),
+
   // 插件
   getPluginsRuntime: () => call('plugins:runtime'),
   getPluginCatalog: (opts) => call('plugins:catalog', opts),
@@ -115,4 +122,9 @@ contextBridge.exposeInMainWorld('goExplorer', {
 
   // 内置小游戏
   openGame: () => send('game:open'),
+
+  // 查看类插件：选择本地文件（主进程弹系统文件选择框并读取）
+  pickFile: (opts) => call('dialog:pick-file', opts),
+  // 主进程轻提示
+  onToast: (cb) => listen('ui:toast', cb),
 });

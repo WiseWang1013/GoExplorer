@@ -95,6 +95,7 @@ func (m *Manager) recordHistory(d *Download, status DownloadStatus, errMsg strin
 	entry := HistoryEntry{
 		ID: d.ID, URL: d.URL, Filename: d.Filename, SavePath: d.SavePath,
 		TotalSize: d.TotalSize, Status: status, Error: errMsg, CreatedAt: d.CreatedAt,
+		IsTorrent: d.IsTorrent,
 	}
 	if d.CompletedAt != nil {
 		entry.CompletedAt = *d.CompletedAt
@@ -420,8 +421,12 @@ func (m *Manager) CreateInline(rawURL, filename, dataBase64, saveDir string) (*D
 	return d, nil
 }
 
-// run 执行下载（分块并发 + 进度统计 + 完成后落地）
+// run 执行下载（分块并发 + 进度统计 + 完成后落地）；磁力任务转入 BT 下载流程
 func (m *Manager) run(d *Download) {
+	if d.IsTorrent {
+		m.runTorrent(d, filepath.Dir(d.SavePath))
+		return
+	}
 	f, err := os.OpenFile(d.tmpPath, os.O_CREATE|os.O_RDWR, 0644)
 	if err != nil {
 		m.fail(d, err)
@@ -656,6 +661,9 @@ func (m *Manager) Cancel(id string) error {
 	d.mu.Unlock()
 	_ = os.Remove(d.tmpPath)
 	_ = os.Remove(d.metaPath)
+	if d.IsTorrent && d.torrentDir != "" {
+		_ = os.RemoveAll(d.torrentDir)
+	}
 	m.recordHistory(d, StatusCanceled, "")
 	return nil
 }
