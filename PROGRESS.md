@@ -265,3 +265,25 @@
 - 发布：先清理 beta.4 的 8 个附件（Gitee 释放 365.8MB 配额），beta.5 上传后因发现更新修复与并行检查又两次增量重传；最终 GitHub 8 个附件、Gitee 8 个附件（3 zip 分卷 6 个 + 联网向导 + manifest），大小与本地逐一核对一致。
 - 端到端（内嵌 `1.0.0-beta.4` 清单的测试向导，直连线上仓库）：`checking → found(v1.0.0-beta.5) → 下载 0→100% → handover → 新版进程（%TEMP%）以 idle 状态显示安装页`，新版窗口 837×684 可见，退出后临时副本自动删除；`/no-selfupdate`、`/tab uninstall`、已是最新（`uptodate`）分支均验证；并行+清单优先后检查耗时 1.4~6 秒。
 - 清理：`%TEMP%\GoExplorerSetupTemp` 测试副本、`build-cache/`、`build-out/` 已删除，测试历史记录已还原。
+
+## 2026-12-26：1.0.0-beta.6 大文件多连接下载进度越界修复
+
+### 1. 问题与根因
+- 反馈：下载 Windows 11 ISO（总大小 8.5GB）时列表显示「下载中 · 7.4 MB/s · 100% · 13.6 GB / 8.5 GB」。
+- 根因在 `download-service/manager.go` 的 `downloadChunk`：仅当 `start > chunk.Start || chunk.Index > 0` 时才带 `Range` 头，首段（Index 0、start 0）请求没有 Range，服务器返回 200 整个文件；读取循环又没有限制到 `chunk.End`，首段把全文件都收了进来并用 `WriteAt` 覆盖其它分段区间，`chunkDone[0]` 与 `totalDone` 随之超过文件大小，叠加其它分段后出现 13.6GB / 8.5GB；首段进度反而大于段长，完成校验还能通过，落盘文件被写坏。
+- 旧代码回归测试复现：12MB 文件 4 段，`下载进度越界: 14942720 / 12582912`（14.25MB / 12MB）。
+
+### 2. 修复内容
+- `download-service/manager.go`：所有有效区间分段（含首段）都显式请求 `Range: bytes=start-end`；读取用 `io.LimitReader` 硬性截断到本段剩余字节 `chunk.End-start+1`，即使服务器返回 200 全量或越界 206 也只写入本段；服务器忽略 Range 返回 200 且 start>0 时仍先跳过已下载部分，继续兼容不支持 Range 的服务器与单连接断点续传；未知总大小（End<0）不截断。
+- 新增 `validMeta`：启动恢复断点时校验分段进度 ≤ 段长、总进度 ≤ 总大小、末段 End == TotalSize-1、临时文件 ≤ TotalSize，不自洽的脏断点（旧版首段越界遗留）连同 `.part` 一起清理，不再续传。
+- `src/renderer/download-ui.js`：下载中「已下载 / 总大小」的已下载字节按总大小封顶。
+- `download-service/manager_test.go`（新增）：12MB 四段 Range 下载、3MB 不支持 Range 的服务器单连接下载、`validMeta` 四组用例；`go test ./download-service/` 全部通过，旧代码下 `TestDownloadMultiChunkExactProgress` 失败（进度越界）。
+- 版本升至 `1.0.0-beta.6`（`package.json`、`installer/native/Core.cs`、`installer/sources.js`、`docs/ANDROID-PORT-PLAN.md`、`upload-release.js` 更新说明）；`upload-release.js` 的 1.0.0-beta.6 更新段中反引号已转义（模板字符串内不能裸写反引号）。
+
+### 3. 构建、验证与发布
+- 产物：三变体 zip 161.7MB / 98.8MB / 104.4MB（zip 内 `resources/bin/goexplorer-download.exe` SHA-256 与本地编译的 x64 `78a75082…` / x86 `56bc1093…` 一致）；联网向导 961,024 字节；离线向导 162.6MB / 99.8MB / 105.4MB；`manifest.json` sha256 `f1f47570…`。
+- 打包后的下载服务实测（24MB 文件、4 段、1ms/64KB 限速源）：进度 0 → 6.3 → 12.8 → 18.8 → 23.9MB，最高 99.5%（不超过 24MB），history 为 completed，文件大小与 SHA-256 与源一致。
+- 提交与标签：`683d2cc`（本地、Gitee main、标签 `v1.0.0-beta.6`）；GitHub 直连 push 仍被重置，改用 Git Data API 写入等价提交 `2d176a06`（tree `7d897cc`、parent `700b28a`、提交信息与改动完全相同；GitHub API 会把提交日期规范化为 UTC，所以 SHA 与 Gitee 不同、源码树一致），GitHub main 与标签 `v1.0.0-beta.6` 均指向 `2d176a06`。
+- 发布：先删 beta.5 两端旧附件（GitHub 8 个；Gitee 8 个，释放 365.9MB）；beta.6 GitHub 8 个附件（3 zip + 联网向导 + 3 离线向导 + manifest）与 Gitee 8 个附件（3 zip 分卷 6 个 + 联网向导 + manifest）全部上传成功；两端线上 manifest 与本地逐字节一致（`f1f47570…`）。
+- 验证升级链：运行 beta.6 联网向导（`GOEXPLORER_SETUP_AUTO=watch`）：`checking → uptodate「已是最新版本 · v1.0.0-beta.6」`（约 1.1 秒）。
+- 清理：`build-cache/`、`build-variants.log`、`build-setup.log` 已删除；`D:\Go Explorer` 未触碰。
