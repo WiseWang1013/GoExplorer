@@ -44,11 +44,40 @@ namespace GoExplorerSetup
             catch (Exception) { }
         }
 
+        /// <summary>清理自更新产生的临时向导副本：当前运行的临时副本登记重启后删除，过期副本直接删除</summary>
+        static void CleanupTempInstallers()
+        {
+            try
+            {
+                string self = EmbeddedPayload.SelfExePath();
+                string temp = Path.GetTempPath();
+                if (IsInside(self, temp) && Path.GetFileName(self).StartsWith("GoExplorerSetup-", StringComparison.OrdinalIgnoreCase))
+                {
+                    try { MoveFileEx(self, null, 4); } catch (Exception) { }
+                }
+                string dir = Path.Combine(temp, "GoExplorerSetupTemp");
+                if (!Directory.Exists(dir)) return;
+                string selfFull = "";
+                try { selfFull = Path.GetFullPath(self); } catch (Exception) { }
+                foreach (var f in Directory.GetFiles(dir, "GoExplorerSetup-*.exe"))
+                {
+                    try
+                    {
+                        if (selfFull != "" && string.Equals(Path.GetFullPath(f), selfFull, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (DateTime.UtcNow - File.GetLastWriteTimeUtc(f) > TimeSpan.FromHours(12)) File.Delete(f);
+                    }
+                    catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            CleanupTempInstallers();
 
             // ---- 命令行：/uninstall "<dir>"  |  /install <variant> "<dir>" [source] [--no-shortcuts] ----
             string mode = "";
@@ -138,6 +167,8 @@ namespace GoExplorerSetup
             }
 
             Application.Run(new MainForm());
+            // 自更新后运行的是 %TEMP% 下的副本：正常退出时自行清理，避免临时目录堆积
+            ScheduleSelfDelete();
             return 0;
         }
     }

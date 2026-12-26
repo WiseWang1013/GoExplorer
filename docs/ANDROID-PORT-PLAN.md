@@ -1,7 +1,7 @@
 # Go Explorer 安卓版可行方案
 
 > 文档版本：v1.0（2026-12-26）
-> 对应桌面版：Go Explorer 1.0.0-beta.4（Electron 45 / Chromium，Win x64 / x86 / Win7 x64）
+> 对应桌面版：Go Explorer 1.0.0-beta.5（Electron 45 / Chromium，Win x64 / x86 / Win7 x64）
 > 适用范围：Android 手机 / 平板，单机本地浏览器（非云浏览器）
 > 结论：**可行**。推荐「原生 Kotlin 外壳 + Android System WebView（Chromium 内核）+ 复用现有 Web 资产与 Go 下载核心」的路线，先做 MVP 再逐级补齐插件与磁力下载。
 

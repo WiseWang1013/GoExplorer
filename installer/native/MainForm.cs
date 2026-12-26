@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using Timer = System.Windows.Forms.Timer;
 using System.Windows.Forms;
@@ -35,6 +36,20 @@ namespace GoExplorerSetup
         bool applying;
         bool closingAuto;
         string lastError = "";
+
+        // ---------- 在线向导自更新 ----------
+        Label lblUpdate;
+        bool noSelfUpdate;
+        bool autoStart;
+        string startTab = "";
+        bool deskDefault = true, startDefault = true;
+        bool checkDone;
+        bool pendingInstall;
+        volatile string updState = "idle";   // idle / checking / found / uptodate / fallback / failed / handover
+        volatile string updLatest = "";
+        volatile int setupPct = 0;
+        DownloadJob setupJob;
+        ReleaseInfo latestRelease;
 
         // ---------- 标题栏 ----------
         CapButton btnLang, btnMin, btnClose;
@@ -109,7 +124,13 @@ namespace GoExplorerSetup
                 else if (a == "/variant" && i + 1 < args.Length) { string v = args[++i]; if (AppInfo.Packages.ContainsKey(v)) selectedVariant = v; }
                 else if (a == "/source" && i + 1 < args.Length) source = args[++i];
                 else if (a == "/dir" && i + 1 < args.Length) cmdDir = args[++i];
+                else if (a == "/no-selfupdate") noSelfUpdate = true;
+                else if (a == "/autostart") autoStart = true;
+                else if (a == "/no-desktop") deskDefault = false;
+                else if (a == "/no-start") startDefault = false;
+                else if (a == "/tab" && i + 1 < args.Length) startTab = args[++i];
             }
+            if (Env("GOEXPLORER_SETUP_NO_UPDATE") == "1") noSelfUpdate = true;
             string envSource = Env("GOEXPLORER_SETUP_SOURCE");
             if (envSource != "")
             {
@@ -137,7 +158,14 @@ namespace GoExplorerSetup
             BuildUi();
             ScaleTree(this);
             ApplyTexts();
+            chkDesktop.Checked = deskDefault;
+            chkStart.Checked = startDefault;
             ShowPage("install");
+            if (string.Equals(startTab, "uninstall", StringComparison.OrdinalIgnoreCase))
+            {
+                tab = "uninstall";
+                ShowPage("uninstall");
+            }
 
             uiTimer = new Timer();
             uiTimer.Interval = 120;
@@ -148,7 +176,7 @@ namespace GoExplorerSetup
             {
                 if (job != null) job.Canceled = true;
             };
-            Shown += delegate { StartTestHarness(); };
+            Shown += delegate { StartTestHarness(); OnShownStartup(); };
         }
 
         // ===================== 构建界面 =====================
@@ -247,8 +275,11 @@ namespace GoExplorerSetup
             lblChoose = MkLabel("", T.F(15f, true), T.Ink, cx, 16, 220, 24);
             lblOffline = MkLabel("", T.FSmallB, T.Accent, cx + 200, 18, cw - 200, 22);
             lblOffline.TextAlign = ContentAlignment.MiddleRight;
+            lblUpdate = MkLabel("", T.FSmallB, T.Muted, cx + 170, 18, cw - 170, 22);
+            lblUpdate.TextAlign = ContentAlignment.MiddleRight;
             pageInstall.Controls.Add(lblChoose);
             pageInstall.Controls.Add(lblOffline);
+            pageInstall.Controls.Add(lblUpdate);
 
             cards = new ChoiceRow[variants.Count];
             for (int i = 0; i < variants.Count; i++)
@@ -509,6 +540,9 @@ namespace GoExplorerSetup
             lblUEmpty.Text = L("未检测到已安装的 Go Explorer", "No installed Go Explorer found");
             btnRefresh.Text = L("刷新列表", "Refresh");
             btnLang.Enabled = !busy;
+            RefreshUpdateLabel();
+            if (updState == "checking") SetStatus(L("正在检查最新版本…", "Checking for the latest version…"), false);
+            else if (updState == "found") UpdateDownloadStatus();
             Invalidate();
         }
 
@@ -659,6 +693,206 @@ namespace GoExplorerSetup
             }
         }
 
+        // ===================== 在线向导自更新（扫描仓库 → 最新版本 → 自动下载新版向导） =====================
+        void OnShownStartup()
+        {
+            if (autoStart) pendingInstall = true;
+            if (offline == null && !noSelfUpdate)
+            {
+                StartUpdateCheck();
+                return;
+            }
+            checkDone = true;
+            RefreshUpdateLabel();
+            if (pendingInstall)
+            {
+                pendingInstall = false;
+                var t = new Timer();
+                t.Interval = 320;
+                t.Tick += delegate(object s, EventArgs e) { ((Timer)s).Stop(); if (!busy && page == "install") StartInstall(); };
+                t.Start();
+            }
+        }
+
+        void RefreshUpdateLabel()
+        {
+            if (lblUpdate == null) return;
+            string st = updState;
+            if (offline != null || st == "idle" || st == "handover")
+            {
+                lblUpdate.Text = "";
+                lblUpdate.Visible = false;
+                return;
+            }
+            lblUpdate.Visible = true;
+            string text = "";
+            Color col = T.Muted;
+            if (st == "checking") text = L("正在检查最新版本…", "Checking latest version…");
+            else if (st == "found")
+            {
+                text = L("发现新版本 v" + updLatest + "，正在更新安装向导…", "New version v" + updLatest + " — updating installer…");
+                col = T.Accent;
+            }
+            else if (st == "uptodate") text = L("已是最新版本 · v" + AppInfo.Version, "Up to date · v" + AppInfo.Version);
+            else if (st == "fallback")
+            {
+                text = L("已自动切换到最新版本 v" + AppInfo.Version, "Switched to latest v" + AppInfo.Version);
+                col = T.Accent;
+            }
+            else if (st == "failed") text = L("未能检查更新 · 使用 v" + AppInfo.Version, "Update check failed · using v" + AppInfo.Version);
+            lblUpdate.Text = text;
+            lblUpdate.ForeColor = col;
+            lblUpdate.Invalidate();
+        }
+
+        void UpdateDownloadStatus()
+        {
+            int pct = setupPct;
+            string s = pct > 0
+                ? L("正在下载新版安装向导 v" + updLatest + "… " + pct + "%", "Downloading the new installer v" + updLatest + "… " + pct + "%")
+                : L("正在下载新版安装向导 v" + updLatest + "…", "Downloading the new installer v" + updLatest + "…");
+            if (lblStatus.Text != s) SetStatus(s, false);
+        }
+
+        void StartUpdateCheck()
+        {
+            updState = "checking";
+            RefreshUpdateLabel();
+            SetStatus(L("正在检查最新版本…", "Checking for the latest version…"), false);
+            var th = new Thread(delegate()
+            {
+                ReleaseInfo rel = null;
+                try { rel = ReleaseFinder.FindLatest(null); }
+                catch (Exception) { rel = null; }
+                Post(delegate { OnUpdateChecked(rel); });
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        void OnUpdateChecked(ReleaseInfo rel)
+        {
+            if (IsDisposed || closingAuto || updState != "checking") return;
+            bool newer = rel != null && ReleaseFinder.SemverNewer(rel.Version, AppInfo.Version);
+            if (!newer)
+            {
+                updState = rel == null ? "failed" : "uptodate";
+                checkDone = true;
+                RefreshUpdateLabel();
+                SetStatus(DefaultStatus(), false);
+                if (pendingInstall) { pendingInstall = false; StartInstall(); }
+                return;
+            }
+            latestRelease = rel;
+            updLatest = rel.Version;
+            setupPct = 0;
+            updState = "found";
+            RefreshUpdateLabel();
+            UpdateDownloadStatus();
+            setupJob = new DownloadJob();
+            DownloadJob job = setupJob;
+            var th = new Thread(delegate()
+            {
+                string dir = Path.Combine(Path.GetTempPath(), "GoExplorerSetupTemp");
+                string dest = "";
+                try
+                {
+                    Directory.CreateDirectory(dir);
+                    dest = Path.Combine(dir, "GoExplorerSetup-" + rel.Version + "-" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".exe");
+                    if (Env("GOEXPLORER_SETUP_FORCE_FALLBACK") == "1") throw new Exception("simulated download failure");
+                    SetupUpdater.DownloadSetup(rel, dest, job, delegate(long got, long total)
+                    {
+                        if (total > 0) setupPct = (int)Math.Min(100, got * 100 / total);
+                    });
+                    Post(delegate { OnSetupDownloaded(rel, dest); });
+                }
+                catch (OperationCanceledException)
+                {
+                    try { if (dest != "" && File.Exists(dest)) File.Delete(dest); } catch (Exception) { }
+                }
+                catch (Exception ex)
+                {
+                    string msg = ex.Message;
+                    Post(delegate { OnSetupDownloadFailed(rel, msg); });
+                }
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        void OnSetupDownloaded(ReleaseInfo rel, string exePath)
+        {
+            if (IsDisposed || closingAuto || updState != "found") return;
+            bool auto = pendingInstall;
+            try
+            {
+                LaunchNewSetup(exePath, auto);
+            }
+            catch (Exception ex)
+            {
+                OnSetupDownloadFailed(rel, ex.Message);
+                return;
+            }
+            updState = "handover";
+            checkDone = true;
+            pendingInstall = false;
+            SetStatus(L("正在启动新版安装向导…", "Starting the new installer…"), false);
+            var t = new Timer();
+            t.Interval = 260;
+            t.Tick += delegate(object s, EventArgs e)
+            {
+                ((Timer)s).Stop();
+                try { Close(); } catch (Exception) { }
+                try { Application.Exit(); } catch (Exception) { }
+            };
+            t.Start();
+        }
+
+        void LaunchNewSetup(string exePath, bool autoInstall)
+        {
+            var sb = new StringBuilder();
+            sb.Append("/no-selfupdate");
+            sb.Append(" /lang ").Append(zh ? "zh" : "en");
+            sb.Append(" /variant ").Append(selectedVariant);
+            string src = customSource != "" ? customSource : source;
+            if (src != "") sb.Append(" /source ").Append(src.IndexOf(' ') >= 0 ? "\"" + src + "\"" : src);
+            string dir = txtDir.Text.Trim();
+            if (dir.Length > 0) sb.Append(" /dir \"").Append(dir.TrimEnd('\\')).Append("\"");
+            if (!chkDesktop.Checked) sb.Append(" /no-desktop");
+            if (!chkStart.Checked) sb.Append(" /no-start");
+            if (page == "uninstall" || tab == "uninstall") sb.Append(" /tab uninstall");
+            if (autoInstall) sb.Append(" /autostart");
+            var psi = new ProcessStartInfo();
+            psi.FileName = exePath;
+            psi.Arguments = sb.ToString();
+            psi.WorkingDirectory = Path.GetDirectoryName(exePath);
+            psi.UseShellExecute = false;
+            Process.Start(psi);
+        }
+
+        void OnSetupDownloadFailed(ReleaseInfo rel, string msg)
+        {
+            if (IsDisposed || closingAuto) return;
+            // 回退：直接把当前向导切换到最新版本清单，用最新版本的下载地址与校验值安装
+            try
+            {
+                AppInfo.ApplyRelease(rel);
+                foreach (var c in cards)
+                {
+                    if (c.Pkg == null) continue;
+                    var np = AppInfo.GetPkg(c.Pkg.Id);
+                    if (np != null) c.Pkg = np;
+                    c.Invalidate();
+                }
+            }
+            catch (Exception) { }
+            updState = "fallback";
+            checkDone = true;
+            RefreshUpdateLabel();
+            SetStatus(L("已切换到最新版本 v" + rel.Version + "，点击「下载并安装」即可。", "Switched to the latest version v" + rel.Version + " — click Download & Install."), false);
+            if (pendingInstall) { pendingInstall = false; StartInstall(); }
+        }
+
         // ===================== 安装流程 =====================
         void StartInstall()
         {
@@ -669,6 +903,12 @@ namespace GoExplorerSetup
             if (dir.Length == 0) { SetStatus(L("请填写安装位置", "Please enter an install folder"), true); return; }
             if (dir.Length <= 3 && dir.EndsWith(":\\")) { SetStatus(L("不能直接安装到磁盘根目录，请指定一个子文件夹", "Cannot install directly to a drive root, choose a subfolder"), true); return; }
             try { installDir = Path.GetFullPath(dir); } catch (Exception) { installDir = dir; }
+            if (offline == null && !checkDone)
+            {
+                pendingInstall = true;
+                SetStatus(L("正在检查最新版本，完成后将自动开始安装…", "Checking the latest version — installation will start automatically…"), false);
+                return;
+            }
             resultDir = installDir;
             resultLabel = pkg.Title(zh);
             lastError = "";
@@ -797,6 +1037,7 @@ namespace GoExplorerSetup
 
         void OnUiTimer()
         {
+            if (updState == "found") UpdateDownloadStatus();
             if (!busy || page != "progress") return;
             if (uninstallMode)
             {
@@ -994,6 +1235,15 @@ namespace GoExplorerSetup
         {
             shotRoot = Env("GOEXPLORER_SETUP_SHOT_DIR");
             autoMode = Env("GOEXPLORER_SETUP_AUTO").ToLowerInvariant();
+            int quitMs = 0;
+            int.TryParse(Env("GOEXPLORER_SETUP_AUTO_QUIT_MS"), out quitMs);
+            if (quitMs > 0)
+            {
+                var q = new Timer();
+                q.Interval = quitMs;
+                q.Tick += delegate(object s, EventArgs e) { ((Timer)s).Stop(); FinishAuto(); };
+                q.Start();
+            }
             if (shotRoot == "" && autoMode == "") return;
             var t = new Timer();
             t.Interval = 550;
@@ -1007,6 +1257,31 @@ namespace GoExplorerSetup
 
         void RunAutoStep()
         {
+            if (autoMode == "watch")
+            {
+                Shot("watch-start.png");
+                int pid = Process.GetCurrentProcess().Id;
+                int seq = 0;
+                string last = "";
+                var wt = new Timer();
+                wt.Interval = 120;
+                wt.Tick += delegate(object s, EventArgs e)
+                {
+                    string key = updState + "|" + lblStatus.Text + "|" + lblUpdate.Text;
+                    if (key == last) return;
+                    last = key;
+                    seq++;
+                    try
+                    {
+                        File.AppendAllText(Path.Combine(shotRoot, "watch.log"),
+                            DateTime.Now.ToString("HH:mm:ss.fff") + " pid=" + pid + " state=" + updState + " size=" + Width + "x" + Height + " vis=" + Visible + " ws=" + WindowState + " status=" + lblStatus.Text + " upd=" + lblUpdate.Text + "\n");
+                    }
+                    catch (Exception) { }
+                    Shot("watch-" + pid + "-" + seq + "-" + updState + ".png");
+                };
+                wt.Start();
+                return;
+            }
             if (autoMode == "install")
             {
                 Shot("01-install.png");

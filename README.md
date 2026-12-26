@@ -311,8 +311,9 @@ D:/app/GoExplorer/
 - **下载逻辑（Core.cs）**：纯 `HttpWebRequest` 直连（无代理），单源连接/读取 15s 超时，15s 窗口平均速度 <12KB/s 自动切换下一源；Gitee 超过 100MB 的包按 92MB 分卷（`file.partNN`）依次下载拼接并校验分片大小；整体校验 SHA-256；解压用内嵌的 7za（ia32，兼容 32/64 位系统），可取消；下载缓存放在安装目录父级 `.goexplorer-cache`，成功后清理。
 - **离线安装包**：在联网版向导 exe 尾部追加 zip 与 80 字节 Footer（64 字节 variant + int64LE zip 长度 + magic `GOEXOFF1`），安装时直接从自身读取 zip；安装目录里的卸载副本只复制向导本体（剥离内嵌 zip），不浪费空间。
 - **卸载入口**：安装目录生成 `Uninstall Go Explorer.cmd` 与隐藏的 `.goexplorer-setup.exe`（约 0.9MB），并登记 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\GoExplorer-<variant>`；从安装目录内调用卸载时会先把自身复制到 `%TEMP%` 再执行，避免自锁导致目录删不掉。
-- **命令行**：`GoExplorerSetup.exe /uninstall "<dir>"`、`/install <variant> "<dir>" [source] [--no-shortcuts]`、`/variant`、`/dir`、`/source`、`/lang en|zh`。
-- **自动化验证钩子**：`GOEXPLORER_SETUP_AUTO=install|uninstall|pages|error`、`GOEXPLORER_SETUP_SHOT_DIR`（分阶段截图 01-install / 02-progress / 02b-extract / 03-done / 02-error 等）、`GOEXPLORER_SETUP_UNINSTALL_DIR`、`GOEXPLORER_PKG_BASE`（本地源，如 `http://127.0.0.1:8902`）、`GOEXPLORER_SETUP_SOURCE`、`GOEXPLORER_SETUP_LANG`。
+- **自更新（联网版）**：向导启动时在后台扫描 Gitee / GitHub 仓库的最新 Release 并比较版本号；发现新版本自动下载新版联网向导，校验后切换到新版向导（保留已选版本、下载源、安装位置、快捷方式选项与页签；若此前已点「下载并安装」则自动继续），下载失败时回退为直接用最新版本清单原地安装；离线版不联网检查，`/no-selfupdate` 或 `GOEXPLORER_SETUP_NO_UPDATE=1` 可跳过；临时副本退出后自动清理。安装页右上角实时显示检查 / 下载 / 已是最新 / 已切换状态。
+- **命令行**：`GoExplorerSetup.exe /uninstall "<dir>"`、`/install <variant> "<dir>" [source] [--no-shortcuts]`、`/variant`、`/dir`、`/source`、`/lang en|zh`、`/no-selfupdate`、`/autostart`、`/no-desktop`、`/no-start`、`/tab install|uninstall`。
+- **自动化验证钩子**：`GOEXPLORER_SETUP_AUTO=install|uninstall|pages|error|watch`、`GOEXPLORER_SETUP_AUTO_QUIT_MS`、`GOEXPLORER_SETUP_SHOT_DIR`（分阶段截图 01-install / 02-progress / 02b-extract / 03-done / 02-error 等；`watch` 模式输出 `watch.log` 记录自更新状态变化）、`GOEXPLORER_SETUP_UNINSTALL_DIR`、`GOEXPLORER_PKG_BASE`（本地源，如 `http://127.0.0.1:8902`）、`GOEXPLORER_SETUP_SOURCE`、`GOEXPLORER_SETUP_LANG`、`GOEXPLORER_SETUP_NO_UPDATE=1`（跳过自更新）、`GOEXPLORER_SETUP_FORCE_FALLBACK=1`（模拟新版向导下载失败以验证回退）。
 - **构建**：`node scripts/build-setup.js` 编译 native 并生成联网版与三个离线版（自动校验大小）；`scripts/upload-release.js` 负责上传两端 Release（Gitee 超 100MB 自动分卷；离线版仅在 GitHub 提供完整文件，Gitee 只传可直装的离线 x86 与联网版向导）。
 
 ### 下载源与仓库

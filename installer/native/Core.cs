@@ -224,7 +224,8 @@ namespace GoExplorerSetup
     public static class AppInfo
     {
         public const string AppTitle = "Go Explorer";
-        public static string Version = "1.0.0-beta.4";
+        public static string Version = "1.0.0-beta.5";
+        public static string Tag = "";               // 远端最新版本标签（形如 v1.0.0-beta.5），为空时由 Version 推导
         public static Dictionary<string, PkgInfo> Packages = new Dictionary<string, PkgInfo>();
         public static readonly string[] VariantOrder = { "win-x64-chromium", "win-x86-chromium", "win7x64-chromium" };
 
@@ -243,44 +244,26 @@ namespace GoExplorerSetup
                     if (s == null) return;
                     using (var r = new StreamReader(s, Encoding.UTF8))
                     {
-                        var root = MiniJson.AsDict(MiniJson.Parse(r.ReadToEnd()));
-                        string v = MiniJson.Str(root, "version");
-                        if (v.Length > 0) Version = v;
-                        object pk;
-                        if (root != null && root.TryGetValue("packages", out pk))
+                        string v;
+                        Dictionary<string, PkgInfo> pkgs;
+                        if (ManifestParser.Parse(r.ReadToEnd(), out v, out pkgs))
                         {
-                            var pkgs = MiniJson.AsDict(pk);
-                            if (pkgs != null)
-                            {
-                                foreach (var kv in pkgs)
-                                {
-                                    var d = MiniJson.AsDict(kv.Value);
-                                    if (d == null) continue;
-                                    var p = new PkgInfo();
-                                    p.Id = kv.Key;
-                                    p.File = MiniJson.Str(d, "file");
-                                    double sz;
-                                    if (d.ContainsKey("size") && d["size"] != null) double.TryParse(Convert.ToString(d["size"], CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out sz); else sz = 0;
-                                    p.Size = (long)sz;
-                                    p.Sha256 = MiniJson.Str(d, "sha256");
-                                    p.Platform = MiniJson.Str(d, "platform");
-                                    p.Kernel = MiniJson.Str(d, "kernel");
-                                    p.EngineName = MiniJson.Str(d, "engineName");
-                                    p.Edition = MiniJson.Str(d, "edition");
-                                    if (p.Edition.Length == 0)
-                                    {
-                                        if (kv.Key.Contains("x86")) p.Edition = "lite";
-                                        else if (kv.Key.StartsWith("win7")) p.Edition = "compat";
-                                        else p.Edition = "standard";
-                                    }
-                                    Packages[p.Id] = p;
-                                }
-                            }
+                            if (v.Length > 0) Version = v;
+                            Packages = pkgs;
                         }
                     }
                 }
             }
             catch (Exception e) { Console.Error.WriteLine("[manifest] " + e.Message); }
+        }
+
+        /// <summary>切换到仓库里的最新版本（安装向导自更新不可用时的回退：直接使用最新清单下载安装包）</summary>
+        public static void ApplyRelease(ReleaseInfo rel)
+        {
+            if (rel == null) return;
+            if (rel.Version.Length > 0) Version = rel.Version;
+            Tag = rel.Tag ?? "";
+            if (rel.Packages != null && rel.Packages.Count > 0) Packages = rel.Packages;
         }
 
         public static PkgInfo GetPkg(string variant)
@@ -291,7 +274,7 @@ namespace GoExplorerSetup
             return p;
         }
 
-        public static string ReleaseTag() { return "v" + Version; }
+        public static string ReleaseTag() { return Tag != "" ? Tag : "v" + Version; }
 
         public static string GiteeBase()
         {
@@ -316,6 +299,305 @@ namespace GoExplorerSetup
             double mb = bytes / 1048576.0;
             if (mb >= 100) return ((int)Math.Round(mb)) + " MB";
             return mb.ToString("0.#", CultureInfo.InvariantCulture) + " MB";
+        }
+    }
+
+    // ===================== 清单解析 =====================
+    public static class ManifestParser
+    {
+        public static bool Parse(string json, out string version, out Dictionary<string, PkgInfo> packages)
+        {
+            version = "";
+            packages = new Dictionary<string, PkgInfo>();
+            try
+            {
+                var root = MiniJson.AsDict(MiniJson.Parse(json ?? ""));
+                if (root == null) return false;
+                version = MiniJson.Str(root, "version");
+                object pk;
+                if (root.TryGetValue("packages", out pk))
+                {
+                    var pkgs = MiniJson.AsDict(pk);
+                    if (pkgs != null)
+                    {
+                        foreach (var kv in pkgs)
+                        {
+                            var d = MiniJson.AsDict(kv.Value);
+                            if (d == null) continue;
+                            var p = new PkgInfo();
+                            p.Id = kv.Key;
+                            p.File = MiniJson.Str(d, "file");
+                            double sz;
+                            if (d.ContainsKey("size") && d["size"] != null) double.TryParse(Convert.ToString(d["size"], CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out sz); else sz = 0;
+                            p.Size = (long)sz;
+                            p.Sha256 = MiniJson.Str(d, "sha256");
+                            p.Platform = MiniJson.Str(d, "platform");
+                            p.Kernel = MiniJson.Str(d, "kernel");
+                            p.EngineName = MiniJson.Str(d, "engineName");
+                            p.Edition = MiniJson.Str(d, "edition");
+                            if (p.Edition.Length == 0)
+                            {
+                                if (kv.Key.Contains("x86")) p.Edition = "lite";
+                                else if (kv.Key.StartsWith("win7")) p.Edition = "compat";
+                                else p.Edition = "standard";
+                            }
+                            packages[p.Id] = p;
+                        }
+                    }
+                }
+                return version.Length > 0 || packages.Count > 0;
+            }
+            catch (Exception) { return false; }
+        }
+    }
+
+    // ===================== 在线安装向导：最新版本检测 =====================
+    public class ReleaseInfo
+    {
+        public string Source = "";       // 提供清单的来源：gitee / github
+        public string Tag = "";
+        public string Version = "";
+        public string GiteeBase = "";
+        public string GithubBase = "";
+        public Dictionary<string, PkgInfo> Packages = new Dictionary<string, PkgInfo>();
+    }
+
+    public static class ReleaseFinder
+    {
+        const string GT_REPO = "WiseWang1013/go-explorer";
+        const string GH_REPO = "WiseWang1013/GoExplorer";
+        public const string UserAgent = "GoExplorerSetup/1.2";
+        const int TimeoutMs = 12000;
+
+        /// <summary>直连 HTTPS GET 文本（不走系统代理，与下载/自动更新一致）</summary>
+        public static string HttpGetText(string url)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Proxy = null;
+            req.Timeout = TimeoutMs;
+            req.ReadWriteTimeout = TimeoutMs;
+            req.AllowAutoRedirect = true;
+            req.MaximumAutomaticRedirections = 8;
+            req.UserAgent = UserAgent;
+            req.KeepAlive = false;
+            req.Accept = "*/*";
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            {
+                if ((int)resp.StatusCode != 200) throw new Exception("HTTP " + (int)resp.StatusCode);
+                using (var rs = resp.GetResponseStream())
+                using (var sr = new StreamReader(rs, Encoding.UTF8))
+                    return sr.ReadToEnd();
+            }
+        }
+
+        static ReleaseInfo Build(string source, string tag, string giteeBase, string githubBase, Action<string> log)
+        {
+            if (tag == "") return null;
+            ReleaseInfo r = null;
+            // 优先从清单来源站点取 manifest.json，失败再试另一站点
+            string[] bases = source == "gitee" ? new string[] { giteeBase, githubBase } : new string[] { githubBase, giteeBase };
+            foreach (var b in bases)
+            {
+                try
+                {
+                    string txt = HttpGetText(b + "/manifest.json");
+                    string ver;
+                    Dictionary<string, PkgInfo> pkgs;
+                    if (!ManifestParser.Parse(txt, out ver, out pkgs) || ver.Length == 0) continue;
+                    r = new ReleaseInfo();
+                    r.Source = source;
+                    r.Tag = tag;
+                    r.Version = ver;
+                    r.Packages = pkgs;
+                    r.GiteeBase = giteeBase;
+                    r.GithubBase = githubBase;
+                    return r;
+                }
+                catch (Exception e) { if (log != null) log(source + " manifest 获取失败: " + e.Message); }
+            }
+            return null;
+        }
+
+        static ReleaseInfo TryGitee(Action<string> log)
+        {
+            string tag = "";
+            try
+            {
+                string txt = HttpGetText("https://gitee.com/api/v5/repos/" + GT_REPO + "/releases/latest");
+                tag = MiniJson.Str(MiniJson.AsDict(MiniJson.Parse(txt)), "tag_name");
+            }
+            catch (Exception e) { if (log != null) log("gitee releases/latest 失败: " + e.Message); return null; }
+            if (tag == "") return null;
+            return Build("gitee", tag,
+                "https://gitee.com/" + GT_REPO + "/releases/download/" + tag,
+                "https://github.com/" + GH_REPO + "/releases/download/" + tag, log);
+        }
+
+        static ReleaseInfo TryGithub(Action<string> log)
+        {
+            string tag = "";
+            try
+            {
+                string txt = HttpGetText("https://api.github.com/repos/" + GH_REPO + "/releases?per_page=5");
+                var arr = MiniJson.Parse(txt) as List<object>;
+                if (arr != null)
+                {
+                    foreach (var o in arr)
+                    {
+                        var d = MiniJson.AsDict(o);
+                        if (d == null) continue;
+                        object dr;
+                        if (d.TryGetValue("draft", out dr) && dr is bool && (bool)dr) continue;
+                        string t = MiniJson.Str(d, "tag_name");
+                        if (t != "") { tag = t; break; }
+                    }
+                }
+            }
+            catch (Exception e) { if (log != null) log("github releases 失败: " + e.Message); return null; }
+            if (tag == "") return null;
+            return Build("github", tag,
+                "https://gitee.com/" + GT_REPO + "/releases/download/" + tag,
+                "https://github.com/" + GH_REPO + "/releases/download/" + tag, log);
+        }
+
+        /// <summary>扫描 Gitee / GitHub 仓库的最新 Release，取版本号最高的清单；全部失败返回 null</summary>
+        public static ReleaseInfo FindLatest(Action<string> log)
+        {
+            var cands = new List<ReleaseInfo>();
+            var g = TryGitee(log);
+            if (g != null) cands.Add(g);
+            var h = TryGithub(log);
+            if (h != null) cands.Add(h);
+            if (cands.Count == 0) return null;
+            var best = cands[0];
+            foreach (var c in cands)
+                if (SemverNewer(c.Version, best.Version)) best = c;
+            return best;
+        }
+
+        static bool ParseVer(string raw, out int[] nums, out string[] pre)
+        {
+            nums = new int[3];
+            pre = new string[0];
+            string s = (raw ?? "").Trim();
+            Match m = Regex.Match(s, @"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?");
+            if (!m.Success) return false;
+            nums[0] = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            nums[1] = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+            nums[2] = int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
+            if (m.Groups[4].Success && m.Groups[4].Value.Length > 0) pre = m.Groups[4].Value.Split('.');
+            return true;
+        }
+
+        /// <summary>remote 是否比 local 新（支持 1.0.0-beta.2 预发布号，规则与浏览器端自动更新一致）</summary>
+        public static bool SemverNewer(string remote, string local)
+        {
+            int[] a, b;
+            string[] ap, bp;
+            if (!ParseVer(remote, out a, out ap)) return false;
+            if (!ParseVer(local, out b, out bp)) return true;
+            for (int i = 0; i < 3; i++) if (a[i] != b[i]) return a[i] > b[i];
+            if (ap.Length == 0 && bp.Length > 0) return true;
+            if (ap.Length > 0 && bp.Length == 0) return false;
+            int n = Math.Max(ap.Length, bp.Length);
+            for (int i = 0; i < n; i++)
+            {
+                if (i >= ap.Length) return false;
+                if (i >= bp.Length) return true;
+                string x = ap[i], y = bp[i];
+                bool nx = Regex.IsMatch(x, @"^\d+$"), ny = Regex.IsMatch(y, @"^\d+$");
+                if (nx && ny)
+                {
+                    int ix = int.Parse(x, CultureInfo.InvariantCulture), iy = int.Parse(y, CultureInfo.InvariantCulture);
+                    if (ix != iy) return ix > iy;
+                }
+                else if (x != y) return string.CompareOrdinal(x, y) > 0;
+            }
+            return false;
+        }
+    }
+
+    // ===================== 在线安装向导：自更新（下载新版联网版向导） =====================
+    public static class SetupUpdater
+    {
+        public static string SetupFileName(string version) { return "GoExplorer-Setup-" + version + ".exe"; }
+
+        static void DownloadOne(string url, string dest, DownloadJob job, Action<long, long> onProgress)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Proxy = null;
+            req.Timeout = 15000;
+            req.ReadWriteTimeout = 15000;
+            req.AllowAutoRedirect = true;
+            req.MaximumAutomaticRedirections = 10;
+            req.UserAgent = ReleaseFinder.UserAgent;
+            req.KeepAlive = false;
+            req.Accept = "*/*";
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            {
+                if ((int)resp.StatusCode != 200) throw new Exception("HTTP " + (int)resp.StatusCode);
+                long total = resp.ContentLength;
+                using (var rs = resp.GetResponseStream())
+                using (var fs = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    byte[] buf = new byte[65536];
+                    long got = 0;
+                    int read;
+                    while ((read = rs.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        if (job != null && job.Canceled) throw new OperationCanceledException();
+                        fs.Write(buf, 0, read);
+                        got += read;
+                        if (onProgress != null) onProgress(got, total);
+                    }
+                }
+            }
+        }
+
+        /// <summary>按源顺序下载新版联网安装向导到 dest，校验为有效 PE 且不是内嵌离线包的版本</summary>
+        public static void DownloadSetup(ReleaseInfo rel, string dest, DownloadJob job, Action<long, long> onProgress)
+        {
+            var bases = new List<string>();
+            if (!string.IsNullOrEmpty(rel.GiteeBase)) bases.Add(rel.GiteeBase.TrimEnd('/'));
+            if (!string.IsNullOrEmpty(rel.GithubBase) && !bases.Contains(rel.GithubBase.TrimEnd('/'))) bases.Add(rel.GithubBase.TrimEnd('/'));
+            string extra = (Environment.GetEnvironmentVariable("GOEXPLORER_PKG_BASE") ?? "").Trim().TrimEnd('/');
+            if (extra.Length > 0 && !bases.Contains(extra)) bases.Add(extra);
+            string name = SetupFileName(rel.Version);
+            string lastErr = "";
+            foreach (var b in bases)
+            {
+                if (job != null && job.Canceled) throw new OperationCanceledException();
+                string part = dest + ".part";
+                try
+                {
+                    try { if (File.Exists(part)) File.Delete(part); } catch (Exception) { }
+                    DownloadOne(b + "/" + Uri.EscapeDataString(name), part, job, onProgress);
+                    long len = new FileInfo(part).Length;
+                    if (len < 100000) throw new Exception("安装向导文件过小");
+                    if (len > 40L * 1024 * 1024) throw new Exception("不是联网版安装向导");
+                    byte[] head = new byte[2];
+                    using (var fs = File.OpenRead(part)) fs.Read(head, 0, 2);
+                    if (head[0] != (byte)'M' || head[1] != (byte)'Z') throw new Exception("安装向导文件无效");
+                    byte[] tail = new byte[8];
+                    using (var fs = File.OpenRead(part)) { fs.Seek(-8, SeekOrigin.End); fs.Read(tail, 0, 8); }
+                    if (Encoding.ASCII.GetString(tail) == "GOEXOFF1") throw new Exception("不是联网版安装向导");
+                    if (File.Exists(dest)) File.Delete(dest);
+                    File.Move(part, dest);
+                    return;
+                }
+                catch (OperationCanceledException)
+                {
+                    try { if (File.Exists(part)) File.Delete(part); } catch (Exception) { }
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    lastErr = ex.Message;
+                    try { if (File.Exists(part)) File.Delete(part); } catch (Exception) { }
+                    if (job != null && job.Canceled) throw new OperationCanceledException();
+                }
+            }
+            throw new Exception(string.IsNullOrEmpty(lastErr) ? "没有可用的下载源" : lastErr);
         }
     }
 
