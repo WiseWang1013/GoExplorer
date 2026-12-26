@@ -157,7 +157,7 @@
 - 追加 8 个公共 Tracker：无 `tr` 参数的磁力元数据获取从偶发 90 秒超时缩短到 2～5 秒。
 - 用 `storage.NewFileOpts(DisableMmap:true)` 替代默认 mmap：不再在拿到元数据瞬间预分配整个文件（此前 7GB 任务立即吃掉 6.6GB 磁盘）。
 - 临时目录清理移到 `cl.Close()` 之后：取消时 `.part` 被占用导致 6.6GB 残留的问题消失；暂停保留分片续传，取消彻底清理；恢复走 `runTorrent`。
-- 清理了安装目录残留的 13.3GB 预分配文件；重编译 x64/x86 Go 二进制并同步到 `D:\Go Explorer\resources\bin\`（旧版留 `.bak`）。
+- 清理了安装目录残留的 13.3GB 预分配文件；重编译 x64/x86 Go 二进制并同步到 `D:\Go Explorer\resources\bin\`（旧版备份已删除）。
 
 ### 3. 重启后复测（同一条磁力 + 健康种子）
 - 优雅关闭旧实例后重启（注意：终端环境变量 `ELECTRON_RUN_AS_NODE=1` 会让 exe 以 Node 模式秒退，启动时需 `env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS`）。
@@ -167,7 +167,7 @@
 ### 4. beta.3 构建与发布（提交 `cde64fa`）
 - 版本号、原生向导 `AppInfo.Version`、`installer/sources.js` 下载源、Release 说明同步到 `v1.0.0-beta.3`。
 - 全量重建 `dist-packages/`：3 个变体 zip（x64 161.7MB / x86 98.8MB / Win7x64 104.4MB）、联网 Setup 0.9MB、3 个离线 Setup、`manifest.json`；从 zip 内抽出 Go 二进制核对 SHA-256 与源码编译产物一致。
-- GitHub Release `v1.0.0-beta.3`：8 个附件全部上传成功；Gitee Release `v1.0.0-beta.3`：已上传 x64 两个分卷、x86/win7x64 的 part02、联网 Setup、manifest.json。
-  - **已知限制**：Gitee 仓库附件总配额 1GB，旧 beta.2 分卷仍占约 366MB，导致 x86/win7x64 的 `part01` 上传被拒；x64（当前安装版本）分卷完整，`/releases/latest` 已指向 beta.3，自动更新可用；其余变体会自动回退到 GitHub 下载源。
+- GitHub Release `v1.0.0-beta.3`：8 个附件全部上传成功；Gitee Release `v1.0.0-beta.3`：删除旧附件后补齐 x86 / win7x64 的 `part01`，8 个附件齐全（3 个 zip 共 6 个分卷 + 联网 Setup + manifest.json，合计 365.8MB）。
+  - **旧版本清理**：删除 Gitee 上 beta.1（438.8MB）与 beta.2（365.8MB）的全部二进制附件，释放配额；同步删除 GitHub 上 beta.1（693.1MB）与 beta.2（733.4MB）的旧附件。仅保留 release 记录与 git 标签/源码历史，旧安装包可由源码重新构建。
 - 三端提交一致（`origin/main`、`gitee/main`、本地均为 `cde64fa`），双端 `v1.0.0-beta.3` 标签均已生成。
   - 备注：GitHub 推送在代理通道会超时，改用直连成功：`env -u HTTPS_PROXY -u HTTP_PROXY git -c http.sslVerify=false push origin main`。
