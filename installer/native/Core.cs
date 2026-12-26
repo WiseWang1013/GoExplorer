@@ -394,8 +394,8 @@ namespace GoExplorerSetup
         {
             if (tag == "") return null;
             ReleaseInfo r = null;
-            // 优先从清单来源站点取 manifest.json，失败再试另一站点
-            string[] bases = source == "gitee" ? new string[] { giteeBase, githubBase } : new string[] { githubBase, giteeBase };
+            // 清单优先从 Gitee 取（同一版本两端清单一致，Gitee 直连更快），失败再试 GitHub
+            string[] bases = new string[] { giteeBase, githubBase };
             foreach (var b in bases)
             {
                 try
@@ -463,10 +463,18 @@ namespace GoExplorerSetup
         /// <summary>扫描 Gitee / GitHub 仓库的最新 Release，取版本号最高的清单；全部失败返回 null</summary>
         public static ReleaseInfo FindLatest(Action<string> log)
         {
+            // 两个站点并行查询，总耗时取决于较慢的一方，避免串行叠加等待
+            ReleaseInfo g = null, h = null;
+            var tg = new Thread(delegate() { try { g = TryGitee(log); } catch (Exception) { } });
+            var th = new Thread(delegate() { try { h = TryGithub(log); } catch (Exception) { } });
+            tg.IsBackground = true;
+            th.IsBackground = true;
+            tg.Start();
+            th.Start();
+            tg.Join(25000);
+            th.Join(25000);
             var cands = new List<ReleaseInfo>();
-            var g = TryGitee(log);
             if (g != null) cands.Add(g);
-            var h = TryGithub(log);
             if (h != null) cands.Add(h);
             if (cands.Count == 0) return null;
             var best = cands[0];
