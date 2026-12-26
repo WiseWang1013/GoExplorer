@@ -1250,6 +1250,117 @@ namespace GoExplorerSetup
             catch (Exception) { return null; }
         }
 
+        /// <summary>目录是否为 Go Explorer 安装目录：有主程序，并且有安装记录或 resources 下的应用包（兼容自更新覆盖 / 手动解压后缺少记录文件的安装）</summary>
+        public static bool LooksInstalled(string dir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir)) return false;
+                if (!File.Exists(Path.Combine(dir, "Go Explorer.exe"))) return false;
+                if (File.Exists(Path.Combine(dir, ".goexplorer-install.json"))) return true;
+                return File.Exists(Path.Combine(dir, "resources", "app.asar")) || File.Exists(Path.Combine(dir, "resources", "variant.json"));
+            }
+            catch (Exception) { return false; }
+        }
+
+        /// <summary>读取快捷方式 (.lnk) 指向的目标路径，失败返回空串</summary>
+        static string ResolveShortcutTarget(string lnk)
+        {
+            try
+            {
+                Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+                if (shellType == null) return "";
+                object shell = Activator.CreateInstance(shellType);
+                object sc = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+                if (sc == null) return "";
+                object tp = sc.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, sc, null);
+                return Convert.ToString(tp ?? "");
+            }
+            catch (Exception) { return ""; }
+        }
+
+        /// <summary>删除桌面 / 开始菜单中指向 target 目录的 Go Explorer 快捷方式（没有安装记录时兜底）</summary>
+        static void DeleteShortcutsTo(string target)
+        {
+            try
+            {
+                var lnkDirs = new List<string>();
+                var smDirs = new List<string>();
+                string desktop = DesktopDir();
+                if (!string.IsNullOrEmpty(desktop)) lnkDirs.Add(desktop);
+                string pd = ProgramsDir();
+                if (!string.IsNullOrEmpty(pd))
+                {
+                    string d1 = Path.Combine(pd, "Go Explorer");
+                    if (Directory.Exists(d1)) { lnkDirs.Add(d1); smDirs.Add(d1); }
+                }
+                string cp = Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms);
+                if (!string.IsNullOrEmpty(cp))
+                {
+                    string d2 = Path.Combine(cp, "Go Explorer");
+                    if (Directory.Exists(d2)) { lnkDirs.Add(d2); smDirs.Add(d2); }
+                }
+                foreach (var dir in lnkDirs)
+                {
+                    if (!Directory.Exists(dir)) continue;
+                    foreach (var lnk in Directory.GetFiles(dir, "*.lnk"))
+                    {
+                        try
+                        {
+                            string t = ResolveShortcutTarget(lnk);
+                            if (t == "") continue;
+                            if (!SamePath(Path.GetDirectoryName(t) ?? "", target)) continue;
+                            File.Delete(lnk);
+                        }
+                        catch (Exception) { }
+                    }
+                }
+                // 开始菜单里的 Go Explorer 文件夹清空后删除
+                foreach (var smGo in smDirs)
+                {
+                    try
+                    {
+                        if (Directory.Exists(smGo) && Directory.GetFileSystemEntries(smGo).Length == 0) Directory.Delete(smGo);
+                    }
+                    catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>由安装目录得到安装记录：优先读 .goexplorer-install.json，缺失时从 resources/variant.json 还原版本与变体</summary>
+        public static InstallRecord RecordFromDir(string dir)
+        {
+            InstallRecord r = ReadRecord(dir);
+            if (r == null)
+            {
+                r = new InstallRecord();
+                r.Dir = dir;
+                r.ExePath = Path.Combine(dir, "Go Explorer.exe");
+                try
+                {
+                    string vf = Path.Combine(dir, "resources", "variant.json");
+                    if (File.Exists(vf))
+                    {
+                        var d = MiniJson.AsDict(MiniJson.Parse(File.ReadAllText(vf, Encoding.UTF8)));
+                        if (d != null)
+                        {
+                            string platform = MiniJson.Str(d, "platform");
+                            string kernel = MiniJson.Str(d, "kernel");
+                            if (kernel == "") kernel = "chromium";
+                            if (platform != "") r.Variant = platform + "-" + kernel;
+                            r.Edition = MiniJson.Str(d, "edition");
+                            r.Version = MiniJson.Str(d, "version");
+                        }
+                    }
+                }
+                catch (Exception) { }
+            }
+            if (string.IsNullOrEmpty(r.Dir)) r.Dir = dir;
+            if (string.IsNullOrEmpty(r.ExePath)) r.ExePath = Path.Combine(dir, "Go Explorer.exe");
+            return r;
+        }
+
         public static List<InstallRecord> ScanInstalled()
         {
             var dirs = new List<string>();
@@ -1258,11 +1369,15 @@ namespace GoExplorerSetup
             {
                 if (string.IsNullOrEmpty(d)) return;
                 string full;
-                try { full = Path.GetFullPath(d).TrimEnd('\\'); } catch (Exception) { return; }
+                try { full = Path.GetFullPath(d.Trim().Trim('"')); } catch (Exception) { return; }
+                full = full.TrimEnd('\\', '/');
+                if (full.Length < 3) return;
                 if (ContainsPath(seen, full)) return;
-                if (File.Exists(Path.Combine(full, ".goexplorer-install.json")) && File.Exists(Path.Combine(full, "Go Explorer.exe"))) { seen.Add(full); dirs.Add(full); }
+                if (!LooksInstalled(full)) return;
+                seen.Add(full);
+                dirs.Add(full);
             };
-            // 默认根目录 + 一级子目录
+            // 默认根目录 + 一级 / 二级子目录
             try
             {
                 string root = DefaultInstallRoot();
@@ -1274,6 +1389,62 @@ namespace GoExplorerSetup
                         if (Path.GetFileName(sub).StartsWith(".")) continue;
                         add(sub);
                         try { foreach (var sub2 in Directory.GetDirectories(sub)) add(sub2); } catch (Exception) { }
+                    }
+                }
+            }
+            catch (Exception) { }
+            // 各固定磁盘根目录下的 Go Explorer
+            try
+            {
+                foreach (var drv in DriveInfo.GetDrives())
+                {
+                    if (drv.DriveType != DriveType.Fixed) continue;
+                    try { add(Path.Combine(drv.RootDirectory.FullName, "Go Explorer")); } catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
+            // 当前用户常见位置：%LOCALAPPDATA%\\Programs\\Go Explorer、%APPDATA%\\Go Explorer
+            try
+            {
+                string la = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+                if (!string.IsNullOrEmpty(la))
+                {
+                    string pbase = Path.Combine(la, "Programs");
+                    add(Path.Combine(pbase, "Go Explorer"));
+                    try { foreach (var sub in Directory.GetDirectories(pbase)) add(sub); } catch (Exception) { }
+                }
+                string ad = Environment.GetEnvironmentVariable("APPDATA");
+                if (!string.IsNullOrEmpty(ad)) add(Path.Combine(ad, "Go Explorer"));
+            }
+            catch (Exception) { }
+            // 桌面 / 开始菜单里指向 Go Explorer 的快捷方式（装在自定义目录时也能列出）
+            try
+            {
+                string desktop = DesktopDir();
+                if (!string.IsNullOrEmpty(desktop) && Directory.Exists(desktop))
+                {
+                    foreach (var lnk in Directory.GetFiles(desktop, "Go Explorer*.lnk"))
+                    {
+                        string t = ResolveShortcutTarget(lnk);
+                        if (t != "") add(Path.GetDirectoryName(t) ?? "");
+                    }
+                }
+                foreach (var smRoot in new string[] { ProgramsDir(), Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms) })
+                {
+                    if (string.IsNullOrEmpty(smRoot) || !Directory.Exists(smRoot)) continue;
+                    string smGo = Path.Combine(smRoot, "Go Explorer");
+                    if (Directory.Exists(smGo))
+                    {
+                        foreach (var lnk in Directory.GetFiles(smGo, "*.lnk"))
+                        {
+                            string t = ResolveShortcutTarget(lnk);
+                            if (t != "") add(Path.GetDirectoryName(t) ?? "");
+                        }
+                    }
+                    foreach (var lnk in Directory.GetFiles(smRoot, "Go Explorer*.lnk"))
+                    {
+                        string t = ResolveShortcutTarget(lnk);
+                        if (t != "") add(Path.GetDirectoryName(t) ?? "");
                     }
                 }
             }
@@ -1310,11 +1481,7 @@ namespace GoExplorerSetup
             }
             catch (Exception) { }
             var list = new List<InstallRecord>();
-            foreach (var d in dirs)
-            {
-                var r = ReadRecord(d);
-                if (r != null) { if (string.IsNullOrEmpty(r.Dir)) r.Dir = d; list.Add(r); }
-            }
+            foreach (var d in dirs) list.Add(RecordFromDir(d));
             list.Sort(delegate(InstallRecord a, InstallRecord b) { return string.Compare(a.Label + a.Variant, b.Label + b.Variant, StringComparison.OrdinalIgnoreCase); });
             return list;
         }
@@ -1347,9 +1514,9 @@ namespace GoExplorerSetup
         public static void RunUninstall(string dir)
         {
             string target = NormalizeDir(dir);
-            if (!File.Exists(Path.Combine(target, ".goexplorer-install.json")) || !File.Exists(Path.Combine(target, "Go Explorer.exe")))
+            if (!LooksInstalled(target))
                 throw new Exception("所选目录不是有效的 Go Explorer 安装目录");
-            InstallRecord rec = ReadRecord(target) ?? new InstallRecord();
+            InstallRecord rec = RecordFromDir(target);
             // 结束该目录下运行的进程
             KillProcessesUnder(target);
             Thread.Sleep(900);
@@ -1367,6 +1534,8 @@ namespace GoExplorerSetup
                 }
                 catch (Exception) { }
             }
+            // 没有安装记录（自更新覆盖 / 手动解压）时：按快捷方式实际指向清理桌面与开始菜单里的入口
+            DeleteShortcutsTo(target);
             // 注册表
             try
             {

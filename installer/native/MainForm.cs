@@ -673,7 +673,12 @@ namespace GoExplorerSetup
         {
             var pkg = AppInfo.GetPkg(rec.Variant);
             if (pkg != null) return pkg.Label(zh);
-            return rec.Label != "" ? rec.Label : rec.Variant;
+            if (rec.Label != "") return rec.Label;
+            string v = rec.Variant;
+            if (v.StartsWith("win-x64")) return L("标准版 · Chromium 内核", "Standard · Chromium");
+            if (v.StartsWith("win-x86")) return L("轻量版 · Chromium 内核", "Lite · Chromium");
+            if (v.StartsWith("win7x64")) return L("兼容版 · Chromium 内核", "Compatible · Chromium");
+            return "Go Explorer";
         }
 
         void ConfirmUninstall(InstallRecord rec)

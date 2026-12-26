@@ -270,7 +270,7 @@ const APPLY_HELPER_SRC = [
   "let rc = -1;",
   "for (let i = 0; i < 8; i++) {",
   "  try {",
-  "    const r = spawnSync(robocopy, [stageDir, installDir, '/MIR', '/XD', 'data', '/R:2', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP'], { encoding: 'utf8', windowsHide: true });",
+  "    const r = spawnSync(robocopy, [stageDir, installDir, '/MIR', '/XD', 'data', '/XF', '.goexplorer-install.json', '.goexplorer-setup.exe', 'Uninstall Go Explorer.cmd', '/R:2', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP'], { encoding: 'utf8', windowsHide: true });",
   "    rc = r.status;",
   "    log('robocopy try=' + (i + 1) + ' rc=' + rc + ' ' + String((r.stdout || '') + (r.stderr || '')).replace(/\\s+/g, ' ').slice(0, 200));",
   "  } catch (e) { log('robocopy 异常: ' + (e && e.message || e)); }",
