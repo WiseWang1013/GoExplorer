@@ -42,9 +42,9 @@ const RELEASE_BODY = `# Go Explorer 1.0.0 Beta (v${VERSION})
 | 文件 | 平台 | 内核 | 说明 |
 |---|---|---|---|
 | \`GoExplorer-Setup-${VERSION}.exe\` | 统一安装向导（联网版，约 0.9MB） | — | 自选 Gitee / GitHub 下载源，在线下载所选版本并安装 / 卸载，**支持 Windows XP – 11** |
-| \`GoExplorer-Setup-${VERSION}-Offline-x64.exe\` | 标准版 x64 离线安装包（约 156MB） | Chromium | **无需联网**，双击即可离线安装标准版 |
-| \`GoExplorer-Setup-${VERSION}-Offline-x86.exe\` | 轻量版 x86 离线安装包（约 93MB） | Chromium | 无需联网，适合老旧 32 位电脑 |
-| \`GoExplorer-Setup-${VERSION}-Offline-Win7x64.exe\` | 兼容版 x64 离线安装包（约 98MB） | Chromium | 无需联网，专为 Windows 7 / 8 / 8.1 优化 |
+| \`GoExplorer-Setup-${VERSION}-Offline-x64.exe\` | 标准版 x64 离线安装包（约 162MB） | Chromium | **无需联网**，双击即可离线安装标准版 |
+| \`GoExplorer-Setup-${VERSION}-Offline-x86.exe\` | 轻量版 x86 离线安装包（约 99MB） | Chromium | 无需联网，适合老旧 32 位电脑 |
+| \`GoExplorer-Setup-${VERSION}-Offline-Win7x64.exe\` | 兼容版 x64 离线安装包（约 104MB） | Chromium | 无需联网，专为 Windows 7 / 8 / 8.1 优化 |
 | \`GoExplorer-${VERSION}-win-x64-chromium.zip\` | 标准版 x64（Win10 / 11） | Blink (Chromium) | 免安装压缩包（Electron 45.8.2 内嵌内核） |
 | \`GoExplorer-${VERSION}-win-x86-chromium.zip\` | 轻量版 x86（Win7 ~ 11） | Blink (Chromium) | 32 位，体积更小（Electron 22.3.27） |
 | \`GoExplorer-${VERSION}-win7x64-chromium.zip\` | 兼容版 x64（Win7 / 8 / 8.1） | Blink (Chromium) | 老系统兼容包（Electron 22.3.27） |
@@ -65,6 +65,15 @@ const RELEASE_BODY = `# Go Explorer 1.0.0 Beta (v${VERSION})
 - 插件安装后以「内嵌」方式接入浏览器（工具栏按钮、页面样式、剪贴板等），插件设置自动整合进浏览器「设置 → 插件」，支持启用 / 停用 / 卸载；
 - 当前插件（10 个）：**复制为 Markdown 链接**、**网页深色模式**，以及 8 个查看类插件 —— **HTML / PDF / SVG / 图片 / Markdown / JSON / 文本·代码 / 音视频** 查看器；
 - 插件规范与模板见仓库 \`docs/PLUGIN-SPEC.md\` 和 \`plugins/template/\`。
+
+## 1.0.0-beta.4 更新（下载界面重做）
+
+- **下载面板改为独立浮动小窗**：点击工具栏下载按钮弹出，网页内容保持可见，不再出现「弹出下载面板后页面变成空白」。
+- **新增 Edge 风格全屏下载管理页**：在下载弹窗右上角「⋯ → 打开下载界面」进入；左侧按状态（全部 / 进行中 / 未完成）与文件类型（图片、视频、音频、文档、表格、演示文稿、压缩包、程序与安装包、磁盘镜像、磁力与种子、网页与代码、字体、其他）分类并带计数，右侧按 今天 / 昨天 / 最近 7 天 / 更早 分组，支持搜索、打开下载文件夹、清空下载记录。
+- **每种文件格式都有专用线性图标**（20 套，浅色 / 深色主题自适应）：图片、视频、音频、PDF、Word 文档、纯文本、表格、演示文稿、电子书、压缩包、安装程序、应用、脚本、APK、磁盘镜像、磁力、代码、字体等，不再使用统一的扩展名文字徽标。
+- **下载任务生命周期修正**：完成后自动从「进行中」移出并归档到下载记录；失败 / 取消时清理半成品与断点数据、磁力临时目录随取消彻底清理。
+- **两种界面交互一致**：暂停 / 继续 / 取消、复制下载链接、重新下载、在文件夹中显示、始终打开这种类型的文件、删除文件（移入回收站）、从列表中删除、搜索过滤、保存方式询问（打开 / 另存为 / 保存 / 取消）。
+- 继续 Beta：版本号由 1.0.0-beta.3 递增至 1.0.0-beta.4，已装用户可通过「设置 → 关于 → 软件更新」自动升级（保留 data 用户数据）。
 
 ## 1.0.0-beta.3 更新（磁力下载修复版）
 
@@ -87,7 +96,7 @@ const RELEASE_BODY = `# Go Explorer 1.0.0 Beta (v${VERSION})
 2. 离线安装：下载对应离线安装包（\`...-Offline-*.exe\`），双击后直接点「立即安装」，全程无需联网；
 3. 卸载：安装向导顶部切到「卸载」选择已安装版本，或使用安装目录里的 \`Uninstall Go Explorer.cmd\`，或从 Windows“已安装的应用”卸载。
 
-> **Gitee 附件说明**：Gitee 单文件限制 100MB。超过 100MB 的 zip 在 Gitee 上以 \`*.zip.part01\`、\`*.zip.part02\`… 分卷提供（安装向导会自动下载分卷并拼接、校验 SHA-256）；x64 与 Win7x64 离线安装包超过 100MB，**请到 GitHub 下载完整离线包**，Gitee 上提供在线安装向导（0.9MB）与轻量版 x86 离线包（93MB）。
+> **Gitee 附件说明**：Gitee 单文件限制 100MB。超过 100MB 的 zip 在 Gitee 上以 \`*.zip.part01\`、\`*.zip.part02\`… 分卷提供（安装向导会自动下载分卷并拼接、校验 SHA-256）；x64 与 Win7x64 离线安装包超过 100MB，**请到 GitHub 下载完整离线包**，Gitee 上提供在线安装向导（0.9MB）与三个变体的分卷 zip。
 
 ## 说明
 

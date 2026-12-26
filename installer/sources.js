@@ -11,8 +11,8 @@ const GITEE_DIRECT_LIMIT = 100000000; // 单文件不超过此大小则整包直
 const GITEE_CHUNK = 92000000; // 大文件切块大小（字节），需与 scripts/upload-release.js 保持一致
 
 const SOURCES = [
-  'https://gitee.com/WiseWang1013/go-explorer/releases/download/v1.0.0-beta.3',
-  'https://github.com/WiseWang1013/GoExplorer/releases/download/v1.0.0-beta.3',
+  'https://gitee.com/WiseWang1013/go-explorer/releases/download/v1.0.0-beta.4',
+  'https://github.com/WiseWang1013/GoExplorer/releases/download/v1.0.0-beta.4',
 ];
 
 module.exports = { SOURCES, GITEE_DIRECT_LIMIT, GITEE_CHUNK };
