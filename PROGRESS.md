@@ -245,3 +245,23 @@
 ### 4. 打包版冒烟测试
 - 解压 `win-x64` 变体并以演示模式（`GOEXPLORER_DEMO=1`，端口 18799，CDP 9444）启动：点击工具栏下载按钮弹出 404×302 浮动面板（标题「下载」、空态正常）；头部「⋯ → 打开下载界面」成功进入全屏管理页（全部 / 进行中 / 未完成 + 空态）；用本地临时 HTTP 源实际下载 `pack-check.txt`，完成后立即归档为「已完成 · 64.0 KB · 今天 19:07 · 127.0.0.1」，分类导航出现「文档1」、计数「1 个项目」。
 - 测试进程、临时数据、`build-cache/`（清理脚本、解压目录、Electron 缓存、Gitee 分卷）与空的 `build-out/` 已全部清理。
+
+## 2026-12-26：1.0.0-beta.5 联网版安装向导自更新 + 已安装版本检测修复
+
+### 1. 联网版安装向导自更新
+- `Core.cs`：`ManifestParser` 拆出清单解析；`ReleaseFinder.FindLatest` 起两个线程并行查询 Gitee（`releases/latest`）与 GitHub（`releases?per_page=5`，跳过 draft）最新 Release，取版本号更高者（`SemverNewer` 支持 `1.0.0-beta.x`），清单优先从 Gitee 下载（失败再试 GitHub）；`SetupUpdater.DownloadSetup` 依 Gitee → GitHub 顺序下载新版联网向导，校验 MZ、体积（100KB–40MB）并拒绝带 `GOEXOFF1` footer 的离线包，并拒绝带 `GOEXOFF1` footer 的离线包，支持 `GOEXPLORER_PKG_BASE` 追加本地源。
+- `MainForm.cs`：启动时后台检查（`OnShownStartup → StartUpdateCheck → OnUpdateChecked`）；发现新版本 → 下载新版向导到 `%TEMP%\GoExplorerSetupTemp\` → `LaunchNewSetup` 带上 `/no-selfupdate /lang /variant /source /dir /no-desktop /no-start /tab /autostart` 并以原进程 260ms 后退出完成切换；下载失败回退 `AppInfo.ApplyRelease(rel)` 用最新版本清单原地安装；「下载并安装」在检查完成前点击会记下 `pendingInstall`，切换后由新版向导 `/autostart` 自动继续；安装页右上角 `lblUpdate` 实时显示 检查中 / 发现新版本正在更新 / 已是最新版本 / 已自动切换到最新版本 / 未能检查更新，底部状态同步显示下载百分比。
+- `Program.cs`：启动时清理过期临时副本（>12h），退出后自删临时副本；`MainForm` 新增 `/no-selfupdate`、`/autostart`、`/no-desktop`、`/no-start`、`/tab` 参数与测试钩子 `GOEXPLORER_SETUP_AUTO_QUIT_MS`、`GOEXPLORER_SETUP_NO_UPDATE`、`GOEXPLORER_SETUP_FORCE_FALLBACK`、`GOEXPLORER_SETUP_AUTO=watch`（`watch.log` 记录状态变化）。
+
+### 2. 安装向导检测不到旧版本的原因与修复
+- 根因：应用内自动更新助手用 `robocopy stageDir installDir /MIR /XD data` 镜像覆盖安装目录，把 `.goexplorer-install.json`、`.goexplorer-setup.exe`、`Uninstall Go Explorer.cmd` 一并删掉；本机 `D:/Go Explorer` 即由自动更新得到，目录里有 `Go Explorer.exe` 与 `resources/`，但没有安装记录，而 `ScanInstalled` 只认有记录文件的目录，所以卸载页显示「未检测到已安装的 Go Explorer」。
+- `src/main/updater.js`：robocopy 增加 `/XF .goexplorer-install.json .goexplorer-setup.exe "Uninstall Go Explorer.cmd"`（已用真实 robocopy 在临时目录验证：程序文件更新、多余文件清理、`data/` 与三份安装记录文件保留）。
+- `Core.cs`：新增 `LooksInstalled`（主程序 + 记录文件或 `resources/app.asar` / `resources/variant.json` 任一）；`RecordFromDir` 无记录时从 `resources/variant.json` 还原 `Variant = platform-kernel`、`Edition`、`Version`；`ScanInstalled` 扩充扫描默认根目录及子目录、各固定磁盘根目录 `X:/Go Explorer`、`%LOCALAPPDATA%\Programs`（含子目录）、`%APPDATA%`、桌面 / 开始菜单（含全用户）快捷方式指向目录、历史记录与注册表；`RunUninstall` 校验改用 `LooksInstalled`，并新增 `DeleteShortcutsTo` 按快捷方式实际指向兜底清理桌面 / 开始菜单入口；`MainForm.DisplayLabel` 对未知变体给出中文兜底名。
+- 验证：本机真实目录 `D:/Go Explorer`（无记录）在卸载页显示为「标准版 x64 · Chromium 内核 · v1.0.0-beta.4」；伪造无记录目录（`resources/variant.json` 版本 `1.0.0-beta.99`）可列出并成功卸载（仅删该测试目录），真实目录未受影响；临时目录写入历史记录测试后已还原。
+
+### 3. 构建、发布与端到端验证
+- 版本升至 `1.0.0-beta.5`（`package.json`、`Core.cs`、`installer/sources.js`、`docs/ANDROID-PORT-PLAN.md`、`upload-release.js` 说明），提交 `21dbbf7`、`58379af`、`630786d`（含 updater `/XF`、检测放宽、并行检查与清单优先 Gitee），标签 `v1.0.0-beta.5` 双端指向 `630786d`（GitHub 端因 `github.com:443` 间歇不通，最终通过 Git Data API 写入同一 SHA，两端提交对象一致）。
+- 产物：三变体 zip 161.7MB / 98.8MB / 104.4MB；联网向导 961,024 字节；离线向导 162.6MB / 99.8MB / 105.4MB；`manifest.json` 本地与两端线上 SHA-256 一致（`231bf856…`），包内 `app.asar` 已含 `/XF` 修复。
+- 发布：先清理 beta.4 的 8 个附件（Gitee 释放 365.8MB 配额），beta.5 上传后因发现更新修复与并行检查又两次增量重传；最终 GitHub 8 个附件、Gitee 8 个附件（3 zip 分卷 6 个 + 联网向导 + manifest），大小与本地逐一核对一致。
+- 端到端（内嵌 `1.0.0-beta.4` 清单的测试向导，直连线上仓库）：`checking → found(v1.0.0-beta.5) → 下载 0→100% → handover → 新版进程（%TEMP%）以 idle 状态显示安装页`，新版窗口 837×684 可见，退出后临时副本自动删除；`/no-selfupdate`、`/tab uninstall`、已是最新（`uptodate`）分支均验证；并行+清单优先后检查耗时 1.4~6 秒。
+- 清理：`%TEMP%\GoExplorerSetupTemp` 测试副本、`build-cache/`、`build-out/` 已删除，测试历史记录已还原。
