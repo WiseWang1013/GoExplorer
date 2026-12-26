@@ -5,22 +5,30 @@
 <title>Go Explorer 菜单</title>
 <style>
   :root {
+    --tabbar: #dee1e6;
+    --toolbar: #ffffff;
     --panel-bg: #ffffff;
+    --active: #f1f3f4;
     --border: #dadce0;
     --text: #202124;
     --muted: #5f6368;
     --hover: #e8eaed;
     --accent: #1a73e8;
     --accent-soft: #e8f0fe;
+    --shadow: 0 8px 28px rgba(0, 0, 0, .16);
   }
   body.dark {
+    --tabbar: #292a2d;
+    --toolbar: #202124;
     --panel-bg: #2d2e31;
+    --active: #303134;
     --border: #5f6368;
     --text: #e8eaed;
     --muted: #9aa0a6;
     --hover: #3c4043;
     --accent: #8ab4f8;
     --accent-soft: #2a3f5f;
+    --shadow: 0 8px 28px rgba(0, 0, 0, .5);
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
@@ -32,8 +40,13 @@
     box-shadow: 0 10px 30px rgba(0, 0, 0, .22);
   }
   button { font: inherit; color: inherit; cursor: pointer; border: none; background: transparent; }
+  input { font: inherit; }
   img { -webkit-user-drag: none; }
   svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .btn { background: var(--toolbar); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; font-size: 12px; }
+  .btn:hover { background: var(--hover); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.primary:hover { filter: brightness(.93); }
 
   /* 搜索引擎下拉 */
   .menu { height: 100%; overflow-y: auto; padding: 8px; }
@@ -76,12 +89,16 @@
   .ext-link svg { width: 17px; height: 17px; color: var(--muted); }
   .ext-link-sub { padding-left: 37px; }
 </style>
+<link rel="stylesheet" href="download-ui.css">
 </head>
 <body>
 <div id="root"></div>
+<script src="download-ui.js"></script>
 <script>
 (function () {
   const root = document.getElementById('root');
+  const api = window.goExplorer;
+  const G = window.GEDL;
   const PIN_SVG = '<svg viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 01-1.11 1.79l-1.78.9A2 2 0 005 15.24V16a1 1 0 001 1h12a1 1 0 001-1v-.76a2 2 0 00-1.11-1.79l-1.78-.9A2 2 0 0115 10.76V7a1 1 0 011-1 2 2 0 000-4H8a2 2 0 000 4 1 1 0 011 1z"/></svg>';
   const PUZZLE_SVG = '<svg viewBox="0 0 24 24"><path d="M9 3h4v3a2 2 0 104 0V3h2a2 2 0 012 2v4h-3a2 2 0 100 4h3v4a2 2 0 01-2 2h-4v-3a2 2 0 10-4 0v3H5a2 2 0 01-2-2v-4h3a2 2 0 100-4H3V5a2 2 0 012-2h4z"/></svg>';
   const CHECK_SVG = '<svg class="eng-check" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>';
@@ -95,6 +112,7 @@
     try { if (window.gePopup) window.gePopup.send(type, payload || {}); } catch (_) {}
   }
 
+  // ==================== 搜索引擎下拉 / 插件菜单 ====================
   function renderEngine(data) {
     const items = data.items || [];
     root.innerHTML = '<div class="card"><div class="menu" role="listbox">' + items.map(function (it) {
@@ -124,14 +142,445 @@
       '</div></div>';
   }
 
+  // ==================== 下载面板（浮动窗口，不遮挡网页） ====================
+  const DL = {
+    inited: false, items: [], dict: {}, autoTypes: [], query: '',
+    searchOpen: false, menuOpen: false, menuItem: null, lastHeight: 0,
+    timer: null, ctxReady: null, refreshing: false,
+  };
+
+  function dt(key) {
+    var text = DL.dict[key];
+    if (text == null) return key;
+    for (var i = 1; i < arguments.length; i++) text = text.replace('{' + (i - 1) + '}', arguments[i]);
+    return text;
+  }
+
+  function applyI18n() {
+    root.querySelectorAll('[data-i18n]').forEach(function (el) { el.textContent = dt(el.dataset.i18n); });
+    root.querySelectorAll('[data-i18n-placeholder]').forEach(function (el) { el.placeholder = dt(el.dataset.i18nPlaceholder); });
+    root.querySelectorAll('[data-i18n-title]').forEach(function (el) { el.title = dt(el.dataset.i18nTitle); });
+  }
+
+  function dlSkeleton() {
+    return '<div class="card dl-pop">' +
+      '<div class="dp-head">' +
+        '<span class="dp-title" data-i18n="download.title"></span>' +
+        '<div class="dp-head-actions">' +
+          '<button id="dl-head-folder" class="dp-icon-btn" type="button" data-i18n-title="download.openFolder">' + G.menuIcon('folder') + '</button>' +
+          '<button id="dl-head-search" class="dp-icon-btn" type="button" data-i18n-title="download.searchPlaceholder">' + G.menuIcon('search') + '</button>' +
+          '<button id="dl-head-more" class="dp-icon-btn" type="button" data-i18n-title="download.more" aria-haspopup="true">' + G.menuIcon('more') + '</button>' +
+        '</div>' +
+      '</div>' +
+      '<div id="dl-search-row" class="dl-search-row hidden">' + G.menuIcon('search') +
+        '<input id="dl-search-input" type="text" data-i18n-placeholder="download.searchPlaceholder" spellcheck="false" autocomplete="off">' +
+      '</div>' +
+      '<div id="save-ask" class="save-ask hidden">' +
+        '<div class="sa-head"><span class="sa-title" id="save-ask-title" data-i18n="download.ask.title"></span><span class="sa-name" id="save-ask-name"></span></div>' +
+        '<div class="sa-actions">' +
+          '<button id="save-ask-open" class="btn primary" type="button" data-i18n="download.ask.open"></button>' +
+          '<button id="save-ask-saveas" class="btn" type="button" data-i18n="download.ask.saveAs"></button>' +
+          '<button id="save-ask-save" class="btn" type="button" data-i18n="download.ask.save"></button>' +
+          '<button id="save-ask-cancel" class="link-btn sa-cancel" type="button" data-i18n="download.ask.cancel"></button>' +
+        '</div>' +
+        '<div class="sa-hint" data-i18n="download.ask.hint"></div>' +
+      '</div>' +
+      '<div id="download-list" class="dp-body"></div>' +
+      '<div class="dp-foot">' +
+        '<div class="dl-input-row">' +
+          '<input id="dl-url-input" type="text" data-i18n-placeholder="download.pastePlaceholder" spellcheck="false" autocomplete="off">' +
+          '<button id="dl-paste-btn" class="btn" type="button" data-i18n="download.paste"></button>' +
+          '<button id="dl-start-btn" class="btn primary" type="button" data-i18n="download.start"></button>' +
+        '</div>' +
+        '<div class="dl-foot-bottom"><span class="dl-hint" data-i18n="download.pasteHint"></span></div>' +
+      '</div>' +
+      '<div id="dl-context-menu" class="dl-menu hidden"></div>' +
+      '<div id="dl-toast" class="dl-toast"></div>' +
+    '</div>';
+  }
+
+  function q(sel) { return root.querySelector(sel); }
+
+  function toast(msg) {
+    const el = q('#dl-toast');
+    if (!el) return;
+    el.textContent = String(msg == null ? '' : msg);
+    el.classList.add('show');
+    clearTimeout(el._t);
+    el._t = setTimeout(function () { el.classList.remove('show'); }, 2000);
+  }
+
+  function startDownloadMode(payload) {
+    document.body.classList.toggle('dark', !!payload.dark);
+    if (!DL.inited) {
+      DL.inited = true;
+      root.innerHTML = dlSkeleton();
+      bindDownloadEvents();
+      if (api) {
+        try { api.onDownloadChanged(function () { refresh(); }); } catch (_) {}
+        try { api.onDownloadStarted(function () { refresh(); }); } catch (_) {}
+        try { api.onSaveAsk(function (info) { if (info) showAsk(info); }); } catch (_) {}
+        DL.timer = setInterval(function () { refresh(); }, 1000);
+      }
+      DL.ctxReady = (async function () {
+        try { if (api) DL.dict = (await api.getLocaleDict()) || {}; } catch (_) { DL.dict = {}; }
+        try {
+          const cfg = api ? await api.getConfig() : {};
+          DL.autoTypes = Array.isArray(cfg && cfg.autoOpenTypes) ? cfg.autoOpenTypes.slice() : [];
+        } catch (_) { DL.autoTypes = []; }
+        applyI18n();
+        autoPasteLink(true);
+      })();
+    }
+    if (Array.isArray(payload.autoTypes)) DL.autoTypes = payload.autoTypes.slice();
+    DL.ctxReady.then(function () {
+      if (payload.ask) showAsk(payload.ask);
+      refresh();
+    });
+  }
+
+  async function refresh() {
+    if (!DL.inited || !api || DL.refreshing) return;
+    DL.refreshing = true;
+    try {
+      let active = [], history = [];
+      try {
+        const res = await Promise.all([api.listDownloads(), api.listDownloadHistory()]);
+        active = res[0] || []; history = res[1] || [];
+      } catch (_) { /* 读取失败保持空列表 */ }
+      DL.items = G.mergeItems(active, history);
+      renderList();
+    } finally {
+      DL.refreshing = false;
+    }
+  }
+
+  function renderList() {
+    const box = q('#download-list');
+    if (!box) return;
+    const kw = DL.query.trim().toLowerCase();
+    const list = kw
+      ? DL.items.filter(function (d) {
+          return String(d.filename || '').toLowerCase().indexOf(kw) >= 0 || String(d.url || '').toLowerCase().indexOf(kw) >= 0;
+        })
+      : DL.items;
+    if (!list.length) {
+      const text = kw ? dt('download.noResults') : dt('download.empty');
+      const hint = kw ? '' : dt('download.emptyHint');
+      box.innerHTML = '<div id="dl-rows"><div class="dl-empty"><div class="dl-empty-icon">' + G.menuIcon('folder') + '</div><div>' + esc(text) + '</div>' +
+        (hint ? '<div class="dl-empty-hint">' + esc(hint) + '</div>' : '') + '</div></div>';
+    } else {
+      box.innerHTML = '<div id="dl-rows">' + list.map(function (d) { return G.renderCompactRow(d, dt); }).join('') + '</div>';
+    }
+    scheduleSize();
+  }
+
+  // 依据内容计算弹窗高度，让主进程调整浮动窗口大小（列表超出时内部滚动）
+  let sizeRaf = 0;
+  function scheduleSize() {
+    if (sizeRaf) return;
+    sizeRaf = requestAnimationFrame(function () {
+      sizeRaf = 0;
+      autoSize();
+    });
+  }
+  function autoSize() {
+    if (!DL.inited) return;
+    const card = q('.dl-pop');
+    if (!card) return;
+    const head = card.querySelector('.dp-head');
+    const foot = card.querySelector('.dp-foot');
+    const searchRow = q('#dl-search-row');
+    const askBox = q('#save-ask');
+    const rows = q('#dl-rows');
+    const searchH = searchRow && !searchRow.classList.contains('hidden') ? searchRow.offsetHeight + 8 : 0;
+    const askH = askBox && !askBox.classList.contains('hidden') ? askBox.offsetHeight + 8 : 0;
+    const contentH = rows ? rows.scrollHeight + 10 : 120;
+    const listH = Math.max(84, Math.min(440, contentH));
+    const total = (head ? head.offsetHeight : 48) + searchH + askH + listH + (foot ? foot.offsetHeight : 86) + 2;
+    const h = Math.max(160, Math.min(660, Math.round(total)));
+    if (Math.abs(h - DL.lastHeight) >= 2) {
+      DL.lastHeight = h;
+      send('resize', { height: h });
+    }
+  }
+
+  // ---------- 保存方式询问 ----------
+  function showAsk(info) {
+    const box = q('#save-ask');
+    if (!box) return;
+    const mode = (info && info.mode) || 'image';
+    const titleEl = q('#save-ask-title');
+    if (titleEl) {
+      titleEl.textContent = mode === 'redownload'
+        ? dt('download.ask.titleRedownload')
+        : mode === 'manual' ? dt('download.ask.titleFile') : dt('download.ask.title');
+    }
+    const nameEl = q('#save-ask-name');
+    if (nameEl) nameEl.textContent = (info && info.filename) || dt('download.ask.unknownName') || '';
+    hideMenu();
+    box.classList.remove('hidden');
+    const body = q('#download-list');
+    if (body) body.scrollTop = 0;
+    scheduleSize();
+  }
+  function hideAsk() {
+    const box = q('#save-ask');
+    if (box) box.classList.add('hidden');
+    scheduleSize();
+  }
+  async function answerAsk(choice) {
+    hideAsk();
+    try {
+      const res = await api.answerSave(choice);
+      if (res && res.ok) {
+        toast(dt('toast.downloadSaved'));
+        refresh();
+      } else if (res && res.error) {
+        toast(res.error);
+      }
+    } catch (e) {
+      toast(dt('download.failed') + ': ' + e.message);
+    }
+  }
+
+  // ---------- 菜单 ----------
+  function placeMenu(menu, x, y, alignRight) {
+    menu.style.left = '0px';
+    menu.style.top = '0px';
+    menu.classList.remove('hidden');
+    const r = menu.getBoundingClientRect();
+    const pad = 8;
+    let left = alignRight ? x - r.width : x;
+    let top = y;
+    left = Math.max(pad, Math.min(left, window.innerWidth - r.width - pad));
+    if (top + r.height > window.innerHeight - pad) top = Math.max(pad, window.innerHeight - r.height - pad);
+    top = Math.max(pad, top);
+    menu.style.left = Math.round(left) + 'px';
+    menu.style.top = Math.round(top) + 'px';
+  }
+  function hideMenu() {
+    const menu = q('#dl-context-menu');
+    if (menu) menu.classList.add('hidden');
+    DL.menuOpen = false;
+    DL.menuItem = null;
+  }
+  function openItemMenu(item, x, y) {
+    const menu = q('#dl-context-menu');
+    if (!menu || !item) return;
+    if (DL.menuOpen && DL.menuItem && DL.menuItem.id === item.id) { hideMenu(); return; }
+    DL.menuOpen = true;
+    DL.menuItem = item;
+    menu.innerHTML = G.renderMenu(G.buildMenu(item, dt, DL.autoTypes));
+    placeMenu(menu, x, y, false);
+  }
+  function openHeadMenu() {
+    const menu = q('#dl-context-menu');
+    const btn = q('#dl-head-more');
+    if (!menu) return;
+    if (DL.menuOpen && DL.menuItem === null) { hideMenu(); return; }
+    DL.menuOpen = true;
+    DL.menuItem = null;
+    menu.innerHTML = G.renderMenu([
+      { act: 'open-page', icon: 'list', label: dt('download.openPage') },
+      { act: 'open-folder', icon: 'folder', label: dt('download.openFolder') },
+      { sep: true },
+      { act: 'clear-history', icon: 'trash', label: dt('download.historyClear'), danger: true },
+    ]);
+    const rect = btn ? btn.getBoundingClientRect() : { right: window.innerWidth - 14, bottom: 46 };
+    placeMenu(menu, rect.right, rect.bottom + 6, true);
+  }
+
+  // ---------- 行操作 ----------
+  async function doRowAction(act, id) {
+    const item = DL.items.find(function (x) { return x.id === id; });
+    hideMenu();
+    try {
+      if (act === 'pause') await api.pauseDownload(id);
+      else if (act === 'resume') await api.resumeDownload(id);
+      else if (act === 'cancel') await api.cancelDownload(id);
+      else if (act === 'open') {
+        const r = await api.openDownloadFile(id);
+        if (r && r.ok === false) toast((r.missing && dt('download.fileMissing')) || r.error || dt('download.failed'));
+      } else if (act === 'folder') {
+        const r = await api.showDownloadInFolder(id);
+        if (r && r.ok === false) toast((r.missing && dt('download.fileMissing')) || r.error || dt('download.failed'));
+      } else if (act === 'delete-file') {
+        const r = await api.deleteDownloadFile(id);
+        if (r && r.ok === false) toast(r.error || dt('download.failed'));
+        else toast(dt('download.fileDeleted'));
+      } else if (act === 'remove') {
+        await api.removeDownloadHistory(id);
+        toast(dt('download.recordRemoved'));
+      } else if (act === 'redownload') {
+        if (!item || !G.urlCopyable(item.url)) return;
+        const r = await api.redownload({ url: item.url, filename: item.filename });
+        if (r && r.ok === false) toast(r.error || dt('download.failed'));
+      }
+    } catch (e) {
+      toast(dt('download.failed') + ': ' + e.message);
+    }
+    refresh();
+  }
+
+  function copyLink(item) {
+    if (!item || !G.urlCopyable(item.url)) return;
+    try { api.writeClipboard(item.url); toast(dt('download.linkCopied')); } catch (_) {}
+  }
+
+  async function toggleAuto(item) {
+    if (!item || !item._ext) return;
+    const on = DL.autoTypes.indexOf(item._ext) < 0;
+    try {
+      const r = await api.setAutoOpenType(item._ext, on);
+      if (r && r.ok) {
+        DL.autoTypes = r.autoOpenTypes || [];
+        toast(dt(on ? 'download.autoOpenOn' : 'download.autoOpenOff', item._ext));
+      } else {
+        toast((r && r.error) || dt('download.failed'));
+      }
+    } catch (e) { toast(dt('download.failed') + ': ' + e.message); }
+  }
+
+  async function handleMenuClick(e) {
+    const btn = e.target.closest('[data-menu-act]');
+    if (!btn) return;
+    const act = btn.dataset.menuAct;
+    const item = DL.menuItem;
+    hideMenu();
+    if (act === 'open-page') { send('open-downloads'); return; }
+    if (act === 'open-folder') {
+      try { const r = await api.openDownloadFolder(); if (r && r.ok === false) toast(r.error || dt('download.failed')); } catch (err) { /* ignore */ }
+      return;
+    }
+    if (act === 'clear-history') {
+      if (!window.confirm(dt('download.historyClearConfirm'))) return;
+      try { await api.clearDownloadHistory(0); toast(dt('download.historyCleared')); refresh(); } catch (err) { toast(dt('download.failed') + ': ' + err.message); }
+      return;
+    }
+    if (!item) return;
+    if (act === 'copy-link') { copyLink(item); return; }
+    if (act === 'toggle-auto') { await toggleAuto(item); return; }
+    await doRowAction(act, item.id);
+  }
+
+  // ---------- 手动输入链接 / 自动粘贴 ----------
+  function isDownloadable(text) {
+    return /^(https?:\/\/|magnet:\?)\S+$/i.test((text || '').trim());
+  }
+  async function autoPasteLink(silent) {
+    const input = q('#dl-url-input');
+    if (!input) return;
+    try {
+      const text = String((await api.readClipboard()) || '').trim();
+      if (isDownloadable(text)) {
+        input.value = text;
+        if (!silent) toast(dt('toast.pasted'));
+      } else if (!silent) {
+        toast(dt('toast.needUrl'));
+      }
+    } catch (_) { /* ignore */ }
+  }
+  async function startLinkDownload() {
+    const input = q('#dl-url-input');
+    if (!input) return;
+    const url = input.value.trim();
+    if (!isDownloadable(url)) { toast(dt('toast.needUrl')); return; }
+    try {
+      if (/^magnet:\?/i.test(url)) {
+        await api.startDownload(url);
+        input.value = '';
+        toast(dt('toast.downloadStarted'));
+        refresh();
+      } else {
+        const r = await api.startDownloadWithChoice(url);
+        if (r && r.ok === false) toast(r.error || dt('download.failed'));
+        else input.value = '';
+      }
+    } catch (e) { toast(dt('download.failed') + ': ' + e.message); }
+  }
+
+  function bindDownloadEvents() {
+    root.addEventListener('click', function (e) {
+      // 右键菜单
+      const mBtn = e.target.closest('[data-menu-act]');
+      if (mBtn) { e.stopPropagation(); handleMenuClick(e); return; }
+      if (e.target.closest('#dl-context-menu')) return;
+      // 行内操作
+      const actBtn = e.target.closest('[data-row-act]');
+      if (actBtn) { e.stopPropagation(); hideMenu(); doRowAction(actBtn.dataset.rowAct, actBtn.dataset.id); return; }
+      // 头部按钮
+      if (e.target.closest('#dl-head-folder')) {
+        e.stopPropagation(); hideMenu();
+        api.openDownloadFolder().then(function (r) { if (r && r.ok === false) toast(r.error || dt('download.failed')); }).catch(function () {});
+        return;
+      }
+      if (e.target.closest('#dl-head-search')) {
+        e.stopPropagation(); hideMenu();
+        DL.searchOpen = !DL.searchOpen;
+        const row = q('#dl-search-row');
+        const btn = q('#dl-head-search');
+        if (row) row.classList.toggle('hidden', !DL.searchOpen);
+        if (btn) btn.classList.toggle('active', DL.searchOpen);
+        if (DL.searchOpen) {
+          setTimeout(function () { const inp = q('#dl-search-input'); if (inp) inp.focus(); }, 0);
+        } else {
+          const inp = q('#dl-search-input');
+          if (inp) inp.value = '';
+          DL.query = '';
+          renderList();
+        }
+        scheduleSize();
+        return;
+      }
+      if (e.target.closest('#dl-head-more')) { e.stopPropagation(); openHeadMenu(); return; }
+      if (e.target.closest('#save-ask-open')) { answerAsk('open'); return; }
+      if (e.target.closest('#save-ask-saveas')) { answerAsk('saveAs'); return; }
+      if (e.target.closest('#save-ask-save')) { answerAsk('save'); return; }
+      if (e.target.closest('#save-ask-cancel')) { answerAsk('cancel'); return; }
+      if (e.target.closest('#dl-paste-btn')) { autoPasteLink(false); return; }
+      if (e.target.closest('#dl-start-btn')) { startLinkDownload(); return; }
+      // 点击空白处收起菜单（不关闭弹窗）
+      if (DL.menuOpen && !e.target.closest('#dl-context-menu')) hideMenu();
+    });
+    root.addEventListener('contextmenu', function (e) {
+      if (e.target.closest('#dl-context-menu')) { e.preventDefault(); return; }
+      const row = e.target.closest('.dl-row');
+      if (!row) return;
+      e.preventDefault();
+      const item = DL.items.find(function (x) { return x.id === row.dataset.id; });
+      if (item) openItemMenu(item, e.clientX, e.clientY);
+    });
+    const searchInput = q('#dl-search-input');
+    if (searchInput) searchInput.addEventListener('input', function () {
+      DL.query = searchInput.value || '';
+      renderList();
+    });
+    const urlInput = q('#dl-url-input');
+    if (urlInput) urlInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); startLinkDownload(); }
+      if (e.key === 'Escape') { e.stopPropagation(); urlInput.blur(); }
+    });
+  }
+
+  // ==================== 弹窗入口 ====================
   window.__popupRender = function (payload) {
     if (!payload) return;
     document.body.classList.toggle('dark', !!payload.dark);
-    if (payload.mode === 'ext') renderExt(payload);
-    else renderEngine(payload);
+    if (payload.mode === 'download') { startDownloadMode(payload); return; }
+    if (payload.mode === 'ext') { renderExt(payload); return; }
+    renderEngine(payload);
+  };
+  window.__popupUpdate = function (payload) {
+    if (!payload || !DL.inited) return;
+    if (payload.dark !== undefined) document.body.classList.toggle('dark', !!payload.dark);
+    if (Array.isArray(payload.autoTypes)) DL.autoTypes = payload.autoTypes.slice();
+    if (payload.ask) showAsk(payload.ask);
+    refresh();
   };
 
   root.addEventListener('click', function (e) {
+    if (DL.inited) return;
     const pin = e.target.closest('.ext-pin');
     if (pin) { e.stopPropagation(); send('ext-pin', { id: pin.dataset.pin }); return; }
     const row = e.target.closest('.ext-row');
@@ -143,7 +592,10 @@
   });
 
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') { e.preventDefault(); send('close'); }
+    if (e.key === 'Escape') {
+      if (DL.inited && DL.menuOpen) { e.preventDefault(); hideMenu(); return; }
+      e.preventDefault(); send('close');
+    }
   });
 })();
 </script>

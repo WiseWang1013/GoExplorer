@@ -171,3 +171,33 @@
   - **旧版本清理**：删除 Gitee 上 beta.1（438.8MB）与 beta.2（365.8MB）的全部二进制附件，释放配额；同步删除 GitHub 上 beta.1（693.1MB）与 beta.2（733.4MB）的旧附件。仅保留 release 记录与 git 标签/源码历史，旧安装包可由源码重新构建。
 - 三端提交一致（`origin/main`、`gitee/main`、本地均为 `cde64fa`），双端 `v1.0.0-beta.3` 标签均已生成。
   - 备注：GitHub 推送在代理通道会超时，改用直连成功：`env -u HTTPS_PROXY -u HTTP_PROXY git -c http.sslVerify=false push origin main`。
+
+## 2026-12-26：浮动下载面板 + 全屏分类下载管理页 + 按格式文件图标
+
+### 1. 下载面板迁入独立浮动弹窗（弹出时不再遮挡网页）
+- 旧实现把 `#download-panel` 放在主窗口 DOM 里，弹出必须 `setOverlay(true)` 隐藏原生 `WebContentsView`，网页区域因此变成空白。现在下载面板整体移到 `popup.html` 的新模式 `download`（无边框透明窗口，宽 404，与搜索引擎/插件菜单同一套弹窗机制），弹出时主窗口页面保持可见；只有设置面板、收藏夹面板、全屏下载页、插件查看器仍走遮罩。
+- 主进程：`POPUP_WIDTH.download=404`、`normalizePopupMode`、`clampPopupHeight`（160–660）、`resizePopup`；新增 `popup:open`（同模式则 `__popupUpdate` 更新，否则重开）、`popup:event{type:'resize'}`；`broadcast()` 同时发主窗口与弹窗；`requestSave` 在下载弹窗已打开时直接发询问给弹窗，否则由主窗口 `openDownloadPopup({ask})` 重开弹窗展示询问卡；`download:save-choice` 创建下载不再静默，保存对话框关闭后弹窗会带着进度回来。
+- `src/preload/popup.js` 不再 `require('./index')`（沙箱 preload 只允许内置模块），改为独立声明白名单 `window.goExplorer` + `window.gePopup`。
+- 新增公共模块 `src/renderer/download-ui.js`（`window.GEDL`：扩展名分类/细分类型、合并进行中与历史、分类匹配、状态文案、菜单构建、紧凑行渲染）与 `src/renderer/download-ui.css`（下载面板与全屏页共用样式，含 `.hidden`）；`styles.css` 删除原下载相关两段样式，收藏夹面板继续复用 `.download-panel/.dp-*` 基础类。
+- 渲染进程 `app.js`：`syncOverlay()` 统一判断是否需要遮罩；`toggleDownloadPanel/openDownloadPopup/closeDownloadPopup` 走 `popup:open`；`onDownloadChanged/onDownloadStarted/onSaveAsk` 在弹窗为下载模式时不再重复弹窗；`handlePopupEvent` 新增 `open-downloads`。
+
+### 2. 全屏下载管理页（Edge 风格，分类更细）
+- 弹窗右上角「⋯」→「打开下载界面」（或头部菜单）进入主窗口全屏 `#downloads-page`（顶栏下铺满）：头部为返回、标题、搜索框、「打开下载文件夹」、「清空下载记录」；左侧分类栏，右侧列表按 今天 / 昨天 / 最近 7 天 / 更早 分组，行内悬停按钮 + 「⋯」/右键菜单与弹窗完全一致。
+- 分类：状态组（全部 / 进行中 / 未完成）+ 类型组（图片 / 视频 / 音频 / 文档 / 表格 / 演示文稿 / 压缩包 / 程序与安装包 / 磁盘镜像 / 磁力与种子 / 网页与代码 / 字体 / 其他），每项带计数，没有内容的类型不显示；首次加载完成后若当前分类已空则自动回到「全部」（用 `dlLoaded` 标志避免加载前误重置）。
+- 弹窗与全屏页共用一套数据：`mergeItems` 把进行中任务与历史记录合并成一张列表（进行中置顶并带进度/暂停/取消，完成后自动转为「已完成」，失败/取消归入未完成）。
+
+### 3. 为每种文件格式设计专用线性图标
+- `GLYPHS`（24 网格描边，无 emoji、无扩展名字符徽标）：image / video / audio / pdf（含 PDF 字样）/ doc / txt / xls / ppt / ebook / archive / exe / app / script / apk / disc / magnet / code / font / other；`EXT_KIND` 按扩展名细分到具体 kind，默认按分类兜底；浅色/深色主题分别配色（`.dl-ic[data-kind=…]`）。
+- 菜单与导航图标 `UI_ICONS`：open / check / folder / link / retry / trash / remove / pause / play / download / more / search / close / back / list / alert / progress。
+
+### 4. 下载交互（两种界面一致）
+- 已下载行菜单：打开文件、始终打开这种类型的文件（勾选态写入 `config.autoOpenTypes`）、在文件夹中显示、复制下载链接、重新下载、删除文件（危险色，移入回收站并同步从磁盘消失）、从列表中删除。
+- 进行中行：暂停 / 继续 / 取消 + 进度条与速度；未完成（失败/取消）行：重新下载 / 复制下载链接 / 从列表中删除；缺失文件给出「文件不存在 / 记录不存在」提示并允许清理记录。
+- 弹窗内保留搜索过滤、链接输入框、保存方式询问卡（打开 / 另存为 / 保存 / 取消）、toast；头部「⋯」菜单为：打开下载界面、打开下载文件夹、清空下载记录（`window.confirm` 二次确认，只清记录不删文件、保留进行中任务）。
+- i18n 新增 zh/en 文案：`download.openPage/page.back/count/catEmpty/cat.groupStatus/cat.groupType/cat.*/group.*/menu.*/searchPlaceholder/retry/more/ask.*/autoOpen.*/error.*/fileDeleted/linkCopied/noResults/fileMissing` 等。
+
+### 5. 验证与收尾
+- CDP（9333）实测开发实例：点击工具栏下载按钮 → 弹窗宽 404、主窗口 `overlayOn=false`、网页保持可见；23 条样例记录（各格式）图标/分类/分组/搜索过滤全部正确；限速下载实测 进行中 → 暂停 → 继续 → 完成 → 落入历史；弹窗与全屏页「始终打开」「删除文件」「复制下载链接」「重新下载」「清空记录」均生效；英文界面与深色主题截图核对正常；收藏夹面板在样式迁移后布局正常。
+- `node --check` 全部改动文件通过；`go vet ./download-service/` 无告警。
+- 测试产生的样例历史、样例文件、遗留种子临时目录已全部清理，`data/downloads` 仅保留空的 `.goexplorer/history.json`；`build-cache/` 临时脚本与截图已删除；测试服务与开发实例进程已结束。
+- 本轮未重新打包安装包与 Release，版本号仍为 `1.0.0-beta.3`（安装版需重新打包后才能看到本次下载界面改动）。

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Go Explorer</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="download-ui.css">
 </head>
 <body>
   <div id="app">
@@ -67,45 +68,29 @@
       </div>
     </header>
 
-    <!-- ===== 下载面板（下拉卡片） ===== -->
-    <div id="download-panel" class="download-panel hidden">
-      <div class="dp-head">
-        <span class="dp-title" data-i18n="download.title">下载</span>
-        <button id="download-close" class="icon-btn sm" data-i18n-title="通用.关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-      </div>
-      <!-- 保存方式询问（图片另存为时自动出现）：打开 / 另存为 / 保存 -->
-      <div id="save-ask" class="save-ask hidden">
-        <div class="sa-head">
-          <span class="sa-title" data-i18n="download.ask.title">如何保存这张图片？</span>
-          <span class="sa-name" id="save-ask-name"></span>
+    <!-- ===== 全屏下载管理页（分类下载，入口在下载面板的更多菜单） ===== -->
+    <section id="downloads-page" class="dl-page hidden" aria-label="下载">
+      <div class="dlp-head">
+        <button id="dlp-back" class="dlp-back" type="button" data-i18n-title="download.page.back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <h1 class="dlp-title" data-i18n="download.title">下载</h1>
+        <div class="dlp-search">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+          <input id="dlp-search-input" type="text" data-i18n-placeholder="download.searchPlaceholder" spellcheck="false" autocomplete="off">
         </div>
-        <div class="sa-actions">
-          <button id="save-ask-open" class="btn primary" data-i18n="download.ask.open">打开</button>
-          <button id="save-ask-saveas" class="btn" data-i18n="download.ask.saveAs">另存为…</button>
-          <button id="save-ask-save" class="btn" data-i18n="download.ask.save">保存</button>
-          <button id="save-ask-cancel" class="link-btn sa-cancel" data-i18n="download.ask.cancel">取消</button>
-        </div>
-        <div class="sa-hint" data-i18n="download.ask.hint">打开：存到默认下载位置并打开 · 另存为：自己选位置 · 保存：存到系统“下载”文件夹</div>
+        <button id="dlp-open-folder" class="btn" type="button"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg><span data-i18n="download.openFolder">打开下载文件夹</span></button>
+        <button id="dlp-clear" class="btn" type="button"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg><span data-i18n="download.historyClear">清空下载记录</span></button>
       </div>
-      <div class="dl-sec-title"><span data-i18n="download.activeTitle">进行中</span></div>
-      <div id="download-list" class="dp-body"></div>
-      <div class="dl-sec-title">
-        <span data-i18n="download.historyTitle">下载记录</span>
-        <button id="dl-history-clear" class="link-btn" data-i18n="download.historyClear">清空下载记录</button>
-      </div>
-      <div id="download-history-list" class="dp-body dl-history"></div>
-      <div class="dp-foot">
-        <div class="dl-input-row">
-          <input id="dl-url-input" type="text" data-i18n-placeholder="download.pastePlaceholder" spellcheck="false" autocomplete="off">
-          <button id="dl-paste-btn" class="btn" data-i18n="download.paste">粘贴</button>
-          <button id="dl-start-btn" class="btn primary" data-i18n="download.start">下载</button>
-        </div>
-        <div class="dl-foot-bottom">
-          <span class="dl-hint" data-i18n="download.pasteHint">打开此面板时会自动读取剪贴板中的链接</span>
-          <button id="open-download-dir" class="link-btn" data-i18n="download.openFolder">打开下载文件夹</button>
+      <div class="dlp-body">
+        <nav id="dlp-nav" class="dlp-nav" aria-label="分类"></nav>
+        <div id="dlp-content" class="dlp-content">
+          <div class="dlp-inner">
+            <div class="dlp-bar"><h2 id="dlp-cat-title"></h2><span id="dlp-cat-count" class="dlp-bar-count"></span></div>
+            <div id="dlp-list"></div>
+          </div>
         </div>
       </div>
-    </div>
+      <div id="dlp-menu" class="dl-menu hidden"></div>
+    </section>
 
     <!-- ===== 收藏夹面板（下拉卡片） ===== -->
     <div id="bookmarks-panel" class="download-panel bookmarks-panel hidden">
@@ -311,6 +296,7 @@
     </div>
   </div>
 
+  <script src="download-ui.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

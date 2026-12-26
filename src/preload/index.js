@@ -50,8 +50,9 @@ contextBridge.exposeInMainWorld('goExplorer', {
   getUpdateState: () => call('update:state'),
   onUpdateState: (cb) => listen('update:state', cb),
 
-  // 浮动菜单窗口（搜索引擎下拉 / 插件菜单，独立小窗浮在网页上方）
+  // 浮动菜单窗口（搜索引擎下拉 / 插件菜单 / 下载面板，独立小窗浮在网页上方）
   togglePopup: (req) => send('popup:toggle', req),
+  openPopup: (req) => send('popup:open', req),
   closePopup: () => send('popup:close'),
   updateExtPopup: (payload) => send('popup:update', payload),
   onPopupState: (cb) => listen('ui:popup-state', cb),
@@ -74,12 +75,20 @@ contextBridge.exposeInMainWorld('goExplorer', {
   writeClipboard: (text) => send('clipboard:write', text),
   listDownloads: () => call('download:list'),
   startDownload: (url) => call('download:start', url),
+  startDownloadWithChoice: (url) => call('download:start-choice', url),
+  redownload: (payload) => call('download:redownload', payload),
   pauseDownload: (id) => call('download:pause', id),
   resumeDownload: (id) => call('download:resume', id),
   cancelDownload: (id) => call('download:cancel', id),
   openDownload: (id) => call('download:open', id),
+  openDownloadFile: (id) => call('download:open-file', id),
+  showDownloadInFolder: (id) => call('download:show-in-folder', id),
+  deleteDownloadFile: (id) => call('download:delete-file', id),
+  openDownloadFolder: () => call('download:open-folder'),
+  setAutoOpenType: (ext, on) => call('download:set-auto-open', ext, on),
   getDownloadConfig: () => call('download:config'),
   onDownloadChanged: (cb) => listen('download:changed', cb),
+  onDownloadStarted: (cb) => listen('download:started', cb),
   onSaveAsk: (cb) => listen('download:ask', cb),
   answerSave: (choice) => call('download:save-choice', choice),
 

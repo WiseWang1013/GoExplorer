@@ -14,6 +14,7 @@ const DEFAULTS = {
   homepage: 'about:newtab',               // 主页（默认打开内嵌新标签页）
   downloadDir: path.join(app.getPath('userData'), 'downloads'), // 下载目录
   connections: 8,                          // 单任务下载连接数
+  autoOpenTypes: [],                       // 下载完成后自动打开的文件类型（如 [".pdf"]）
   defaultEngine: 'chromium',               // 渲染引擎（仅内嵌 Chromium）
   theme: 'light',                          // 界面主题: light / dark / system
   language: 'zh-CN',                       // 界面语言: zh-CN / en-US

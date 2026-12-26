@@ -58,7 +58,7 @@ let activeId = null;
 let seq = 0;
 let overlayActive = false; // 设置/下载面板打开时，隐藏原生网页视图避免遮挡 UI
 let popupWin = null; // 浮动菜单窗口（搜索引擎下拉 / 插件菜单），独立小窗浮在网页之上，不隐藏页面
-let popupMode = ''; // 'engine' | 'ext'
+let popupMode = ''; // 'engine' | 'ext' | 'download'
 let popupLastClosedMode = '';
 let popupLastClosedAt = 0;
 let pendingSave = null;    // 等待用户在下载面板选择保存方式的请求 { url, wc, filename }
@@ -72,6 +72,9 @@ function getActive() { return getTab(activeId); }
 function broadcast(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
     mainWindow.webContents.send(channel, payload);
+  }
+  if (popupWin && !popupWin.isDestroyed() && !popupWin.webContents.isDestroyed()) {
+    popupWin.webContents.send(channel, payload);
   }
 }
 function broadcastTabs() {
@@ -531,12 +534,23 @@ function notifyPopupState() {
   broadcast('ui:popup-state', { mode: popupWin ? popupMode : '', open: !!popupWin });
 }
 
+// 浮动窗口尺寸：搜索引擎下拉 / 插件菜单 / 下载面板
+const POPUP_WIDTH = { engine: 284, ext: 336, download: 404 };
+function normalizePopupMode(m) { return m === 'ext' || m === 'download' ? m : 'engine'; }
+function clampPopupHeight(mode, h) {
+  const n = Math.round(Number(h) || 0);
+  if (mode === 'download') return Math.max(160, Math.min(660, n || 480));
+  return Math.max(72, Math.min(540, n || (mode === 'ext' ? 420 : 500)));
+}
+
 function closePopup() {
   const w = popupWin;
   if (!w) return;
   const mode = popupMode;
   popupWin = null;
   popupMode = '';
+  // 关闭下载面板时放弃未决的保存询问
+  if (mode === 'download' && pendingSave) pendingSave = null;
   popupLastClosedMode = mode;
   popupLastClosedAt = Date.now();
   try { if (!w.isDestroyed()) w.close(); } catch (_) { /* ignore */ }
@@ -548,8 +562,8 @@ function openPopup(mode, payload) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (popupWin) closePopup();
   const p = Object.assign({}, payload || {});
-  const width = mode === 'ext' ? 336 : 284;
-  const height = Math.max(72, Math.min(540, Math.round(Number(p.height) || (mode === 'ext' ? 420 : 500))));
+  const width = POPUP_WIDTH[mode] || 284;
+  const height = clampPopupHeight(mode, p.height);
   const mb = mainWindow.getContentBounds();
   const wa = electron.screen.getDisplayMatching(mb).workArea;
   let x = Math.round(mb.x + Number(p.right || mb.width) - width);
@@ -589,9 +603,28 @@ function openPopup(mode, payload) {
   notifyPopupState();
 }
 
-function updatePopup(payload) {
-  if (!popupWin || popupMode !== 'ext' || !payload || popupWin.isDestroyed()) return;
-  try { popupWin.webContents.executeJavaScript('window.__popupRender && window.__popupRender(' + JSON.stringify(Object.assign({ mode: 'ext' }, payload)) + ')').catch(() => {}); } catch (_) {}
+function updatePopup(mode, payload) {
+  if (!popupWin || popupMode !== mode || !payload || popupWin.isDestroyed()) return;
+  const fn = mode === 'download' ? '__popupUpdate' : '__popupRender';
+  try {
+    popupWin.webContents.executeJavaScript('window.' + fn + ' && window.' + fn + '(' + JSON.stringify(Object.assign({ mode }, payload)) + ')').catch(() => {});
+  } catch (_) {}
+}
+
+// 下载面板按内容自适应高度（保持顶部位置，底部不超出屏幕）
+function resizePopup(height) {
+  const w = popupWin;
+  if (!w || w.isDestroyed() || popupMode !== 'download') return;
+  const h = clampPopupHeight('download', height);
+  let b;
+  try { b = w.getBounds(); } catch (_) { return; }
+  if (Math.abs(b.height - h) < 2) return;
+  let y = b.y;
+  try {
+    const wa = electron.screen.getDisplayMatching(b).workArea;
+    if (y + h > wa.y + wa.height - 8) y = Math.max(wa.y + 8, wa.y + wa.height - h - 8);
+  } catch (_) { /* ignore */ }
+  try { w.setBounds({ x: b.x, y, width: b.width, height: h }); } catch (_) { /* ignore */ }
 }
 
 // ---------- 缩放 / 全屏 ----------
@@ -810,46 +843,130 @@ async function createDownload(url, filename, wc, opts = {}) {
     throw new Error('不支持的链接类型');
   }
   broadcast('download:changed');
-  if (opts.openAfter) openWhenDone(task);
+  if (opts.notify !== false) broadcast('download:started', { id: task.id });
+  watchDownloadCompletion(task, { openAfter: !!opts.openAfter });
   return task;
 }
 
-// 下载完成后用系统默认程序打开（「打开」选项）
-function openWhenDone(task) {
+// 把下载记录补上文件存在状态与扩展名，供界面决定可用操作
+function decorateDownload(rec) {
+  if (!rec || typeof rec !== 'object') return rec;
+  const savePath = rec.savePath || '';
+  let exists = false;
+  try { exists = !!savePath && fs.existsSync(savePath); } catch (_) { exists = false; }
+  const ext = (path.extname(rec.filename || '') || '').toLowerCase();
+  return { ...rec, exists, ext };
+}
+
+// 监听任务结束：按需打开文件（「打开」选项）或命中「始终打开这种类型的文件」
+function watchDownloadCompletion(task, opts = {}) {
   if (!task || !task.id) return;
-  const openIt = (p) => { if (p) shell.openPath(p).catch((e) => console.warn('[下载] 打开文件失败:', e.message)); };
-  if (task.status === 'completed') { openIt(task.savePath); return; }
+  const maybeOpen = (rec) => {
+    if (!rec || !rec.savePath) return;
+    const ext = (path.extname(rec.filename || '') || '').toLowerCase();
+    const auto = Array.isArray(getConfig().autoOpenTypes) ? getConfig().autoOpenTypes : [];
+    const shouldOpen = opts.openAfter || (ext && auto.includes(ext));
+    if (!shouldOpen) return;
+    if (opts.openAfter && !fs.existsSync(rec.savePath)) return;
+    shell.openPath(rec.savePath).catch((e) => console.warn('[下载] 打开文件失败:', e.message));
+  };
+  if (task.status === 'completed') { maybeOpen(task); return; }
   let tries = 0;
   const timer = setInterval(async () => {
-    if (++tries > 1200) { clearInterval(timer); return; }
+    if (++tries > 7200) { clearInterval(timer); return; }
     try {
-      const cur = await downloads.get(task.id);
-      if (cur.status === 'completed') { clearInterval(timer); openIt(cur.savePath); }
-      else if (cur.status === 'error' || cur.status === 'canceled') clearInterval(timer);
+      let cur = null;
+      try { cur = await downloads.get(task.id); } catch (_) { /* 可能已移入历史 */ }
+      if (cur) {
+        if (cur.status === 'completed') { clearInterval(timer); maybeOpen(cur); }
+        else if (cur.status === 'error' || cur.status === 'canceled') clearInterval(timer);
+        return;
+      }
+      const hist = await downloads.history();
+      const rec = (hist || []).find((r) => r.id === task.id);
+      clearInterval(timer);
+      if (rec && rec.status === 'completed') maybeOpen(rec);
     } catch (_) { clearInterval(timer); }
   }, 500);
 }
 
-// 打开下载记录 / 任务对应的文件；文件已不存在时回退为打开所在文件夹
-async function openDownloadTarget(id) {
-  let savePath = '';
+async function resolveDownload(id) {
+  if (!id) return null;
   try {
     const cur = await downloads.get(id);
-    savePath = cur && cur.savePath;
-  } catch (_) { /* 可能已不在当前任务里，查历史 */ }
-  if (!savePath) {
-    try {
-      const hist = await downloads.history();
-      const rec = (hist || []).find((r) => r.id === id);
-      if (rec) savePath = rec.savePath;
-    } catch (_) { /* ignore */ }
+    if (cur && cur.id) return cur;
+  } catch (_) { /* 可能已移入历史 */ }
+  try {
+    const hist = await downloads.history();
+    const rec = (hist || []).find((r) => r.id === id);
+    if (rec) return rec;
+  } catch (_) { /* ignore */ }
+  return null;
+}
+
+// 打开下载记录 / 任务对应的文件
+async function openDownloadTarget(id) {
+  const rec = await resolveDownload(id);
+  const savePath = rec && rec.savePath;
+  if (!savePath) return { ok: false, error: i18n.t('download.error.noFile') || '找不到下载的文件' };
+  try {
+    if (!fs.existsSync(savePath)) return { ok: false, missing: true, error: i18n.t('download.error.missing') || '文件已被移动或删除' };
+    const err = await shell.openPath(savePath);
+    return { ok: !err, error: err || '' };
+  } catch (e) {
+    return { ok: false, error: e.message };
   }
-  if (savePath) {
-    try {
-      if (fs.existsSync(savePath)) { const err = await shell.openPath(savePath); return { ok: !err, error: err || '' }; }
-    } catch (_) { /* ignore */ }
+}
+
+// 在系统文件管理器中定位文件（文件不存在时退回到所在目录）
+async function showDownloadInFolder(id) {
+  const rec = await resolveDownload(id);
+  const savePath = rec && rec.savePath;
+  if (!savePath) return { ok: false, error: i18n.t('download.error.noFile') || '找不到下载的文件' };
+  try {
+    if (fs.existsSync(savePath)) {
+      shell.showItemInFolder(savePath);
+      return { ok: true };
+    }
+    const dir = path.dirname(savePath);
+    if (fs.existsSync(dir)) {
+      const err = await shell.openPath(dir);
+      return { ok: !err, error: err || '' };
+    }
+    return { ok: false, missing: true, error: i18n.t('download.error.missing') || '文件已被移动或删除' };
+  } catch (e) {
+    return { ok: false, error: e.message };
   }
-  try { return await downloads.open(id); } catch (e) { return { ok: false, error: e.message }; }
+}
+
+// 删除已下载的文件并移除记录（文件先放入回收站，失败再直接删除）
+async function deleteDownloadFile(id) {
+  const rec = await resolveDownload(id);
+  if (!rec) return { ok: false, error: i18n.t('download.error.noRecord') || '下载记录不存在' };
+  const savePath = rec.savePath || '';
+  try {
+    if (savePath && fs.existsSync(savePath)) {
+      try {
+        await shell.trashItem(savePath);
+      } catch (_) {
+        fs.unlinkSync(savePath);
+      }
+    }
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+  try {
+    const r = await downloads.removeHistory(id);
+    broadcast('download:changed');
+    return { ok: true, removed: !!(r && r.removed) };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+// 读取下载记录，供删除/重试等操作回查
+async function downloadHistoryList() {
+  try { return (await downloads.history()).map(decorateDownload); } catch (_) { return []; }
 }
 
 async function suggestFilename(url, wc) {
@@ -872,15 +989,28 @@ async function suggestFilename(url, wc) {
   return '';
 }
 
-// 用户从菜单点「图片另存为…」：先弹出下载面板询问「打开 / 另存为 / 保存」
-async function requestSave(url, wc) {
+// 用户选择「另存为…」/ 手动输入链接 / 重新下载：先弹出下载面板询问「打开 / 另存为 / 保存」
+async function requestSave(url, wc, filenameOverride, opts = {}) {
   if (!url) return;
-  const filename = await suggestFilename(url, wc).catch(() => '');
-  pendingSave = { url, wc, filename };
+  let filename = filenameOverride || '';
+  if (!filename && !opts.keepServerName) filename = await suggestFilename(url, wc).catch(() => '');
+  let displayName = filename || opts.displayName || '';
+  if (!displayName) {
+    try {
+      const base = decodeURIComponent(path.posix.basename(new URL(url).pathname || ''));
+      displayName = base && base !== '/' ? base : '';
+    } catch (_) { displayName = ''; }
+  }
+  pendingSave = { url, wc, filename, displayName };
+  const askInfo = { filename: displayName, mode: opts.mode || 'image' };
+  // 下载面板（浮动窗口）已打开时直接问它，避免主页抢占焦点导致弹窗关闭
+  if (popupWin && !popupWin.isDestroyed() && popupMode === 'download') {
+    try { popupWin.webContents.send('download:ask', askInfo); return; } catch (_) { /* ignore */ }
+  }
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
-    mainWindow.webContents.send('download:ask', { filename: filename || '' });
+    mainWindow.webContents.send('download:ask', askInfo);
   }
 }
 
@@ -1023,7 +1153,7 @@ function registerIPC() {
 
   // 浮动菜单窗口（搜索引擎 / 插件菜单）
   ipcMain.on('popup:toggle', (_e, req) => {
-    const mode = req && req.mode === 'ext' ? 'ext' : 'engine';
+    const mode = normalizePopupMode(req && req.mode);
     if (popupWin) {
       if (popupMode === mode) { closePopup(); return; }
       closePopup();
@@ -1033,12 +1163,20 @@ function registerIPC() {
     }
     openPopup(mode, (req && req.payload) || {});
   });
+  // 打开（不切换）浮动窗口：已打开时原地更新内容，用于新下载 / 保存询问等主进程侧触发的场景
+  ipcMain.on('popup:open', (_e, req) => {
+    const mode = normalizePopupMode(req && req.mode);
+    const payload = (req && req.payload) || {};
+    if (popupWin && popupMode === mode) { updatePopup(mode, payload); return; }
+    openPopup(mode, payload);
+  });
   ipcMain.on('popup:close', () => closePopup());
-  ipcMain.on('popup:update', (_e, payload) => updatePopup(payload));
+  ipcMain.on('popup:update', (_e, payload) => updatePopup('ext', payload));
   ipcMain.on('popup:event', (_e, ev) => {
     if (!ev || !ev.type) return;
     const type = String(ev.type);
     if (type === 'close') { closePopup(); return; }
+    if (type === 'resize') { resizePopup(ev.height); return; }
     if (type === 'ext-pin') { broadcast('ui:popup-event', { type, id: ev.id, mode: popupMode }); return; }
     const mode = popupMode;
     if (popupWin) closePopup();
@@ -1201,15 +1339,41 @@ function registerIPC() {
   });
 
   // 下载
-  ipcMain.handle('download:list', () => downloads.list().catch(() => []));
-  ipcMain.handle('download:history', () => downloads.history().catch(() => []));
+  ipcMain.handle('download:list', async () => {
+    const list = await downloads.list().catch(() => []);
+    return (list || []).map(decorateDownload);
+  });
+  ipcMain.handle('download:history', () => downloadHistoryList());
   ipcMain.handle('download:history-remove', async (_e, id) => {
-    try { const r = await downloads.removeHistory(id); broadcast('download:changed'); return r; } catch (err) { return { ok: false, error: err.message }; }
+    try { await downloads.removeHistory(id); broadcast('download:changed'); return { ok: true }; } catch (err) {
+      if (/记录不存在/.test(err.message || '')) return { ok: true };
+      return { ok: false, error: err.message };
+    }
   });
   ipcMain.handle('download:history-clear', async (_e, beforeMs) => {
     try { const r = await downloads.clearHistory(beforeMs || 0); broadcast('download:changed'); return r; } catch (err) { return { ok: false, error: err.message }; }
   });
   ipcMain.handle('download:start', (_e, url) => createDownload(url));
+  // 面板里手动输入链接：HTTP(S) 先询问保存方式，磁力直接开始
+  ipcMain.handle('download:start-choice', async (_e, url) => {
+    const raw = String(url || '').trim();
+    if (!raw) return { ok: false, error: '无效的下载地址' };
+    if (/^magnet:\?/i.test(raw)) {
+      try { await createDownload(raw, undefined, null, { notify: false }); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
+    }
+    await requestSave(raw, null, '', { mode: 'manual', keepServerName: true });
+    return { ok: true };
+  });
+  // 重新下载：同样询问保存方式
+  ipcMain.handle('download:redownload', async (_e, payload) => {
+    const url = String((payload && payload.url) || '').trim();
+    if (!url) return { ok: false, error: '该记录没有可用的下载链接' };
+    if (/^magnet:\?/i.test(url)) {
+      try { await createDownload(url, undefined, null, { notify: false }); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
+    }
+    await requestSave(url, null, (payload && payload.filename) || '', { mode: 'redownload' });
+    return { ok: true };
+  });
   ipcMain.on('download:magnet', (_e, url) => startMagnetDownload(url));
   // 「打开 / 另存为 / 保存」选择
   ipcMain.handle('download:save-choice', async (_e, choice) => {
@@ -1225,7 +1389,7 @@ function registerIPC() {
     } else if (choice === 'save') {
       dir = app.getPath('downloads');
     } else if (choice === 'saveAs') {
-      const defName = req.filename || 'download';
+      const defName = req.displayName || req.filename || 'download';
       const res = await dialog.showSaveDialog(mainWindow, {
         title: i18n.t('download.saveDialogTitle'),
         defaultPath: path.join(getConfig().downloadDir, defName),
@@ -1248,6 +1412,26 @@ function registerIPC() {
   ipcMain.handle('download:resume', (_e, id) => downloads.resume(id));
   ipcMain.handle('download:cancel', (_e, id) => downloads.cancel(id));
   ipcMain.handle('download:open', (_e, id) => openDownloadTarget(id));
+  ipcMain.handle('download:open-file', (_e, id) => openDownloadTarget(id));
+  ipcMain.handle('download:show-in-folder', (_e, id) => showDownloadInFolder(id));
+  ipcMain.handle('download:delete-file', (_e, id) => deleteDownloadFile(id));
+  ipcMain.handle('download:open-folder', async () => {
+    try {
+      const dir = getConfig().downloadDir;
+      fs.mkdirSync(dir, { recursive: true });
+      const err = await shell.openPath(dir);
+      return { ok: !err, error: err || '' };
+    } catch (e) { return { ok: false, error: e.message }; }
+  });
+  ipcMain.handle('download:set-auto-open', (_e, ext, on) => {
+    const e = String(ext || '').toLowerCase();
+    if (!/^\.[a-z0-9]{1,15}$/.test(e)) return { ok: false, error: '无效的文件类型' };
+    const set = new Set((getConfig().autoOpenTypes || []).map((x) => String(x).toLowerCase()));
+    if (on) set.add(e); else set.delete(e);
+    const list = Array.from(set);
+    saveConfig({ autoOpenTypes: list });
+    return { ok: true, autoOpenTypes: list };
+  });
   ipcMain.handle('download:config', () => downloads.getConfig().catch(() => null));
 
   // 清除浏览数据

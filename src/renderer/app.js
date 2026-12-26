@@ -12,9 +12,8 @@ let searchEngines = [];
 let defaultEngine = 'bing';
 let config = {};
 let localeDict = {};
-let downloadTimer = null;
 let overlayOn = false;
-let popupMode = ''; // 当前打开的浮动菜单：'' | 'engine' | 'ext'
+let popupMode = ''; // 当前打开的浮动菜单：'' | 'engine' | 'ext' | 'download'
 let currentBookmarked = false;
 let currentZoom = 1;
 let currentFullscreen = false;
@@ -57,6 +56,12 @@ function setOverlay(on) {
   try { api.setOverlay(next); } catch (e) { warn('overlay 通知失败', e.message); }
 }
 
+// 是否有需要遮住原生网页视图的全屏面板（设置 / 收藏夹面板 / 下载管理页 / 插件查看器）
+function syncOverlay() {
+  const need = !isHidden('#settings-panel') || !isHidden('#bookmarks-panel') || !isHidden('#downloads-page') || !!activeViewer;
+  setOverlay(need);
+}
+
 function isHidden(sel) {
   const el = $(sel);
   return !el || el.classList.contains('hidden');
@@ -81,9 +86,16 @@ function init() {
   }); } catch (e) { warn('onTabs 失败', e.message); }
   try { api.onNav((state) => { if (state) updateNav(state); }); } catch (e) { warn('onNav 失败', e.message); }
   try { api.onDownloadChanged(() => {
-    if (!isHidden('#download-panel')) { refreshDownloads(); refreshDownloadHistory(); }
-    const dot = $('#download-dot'); if (dot) dot.classList.remove('hidden');
+    if (dlPageOpen) refreshDownloads();
+    else if (popupMode !== 'download') {
+      const dot = $('#download-dot');
+      if (dot) dot.classList.remove('hidden');
+    }
   }); } catch (e) { warn('onDownloadChanged 失败', e.message); }
+  try { api.onDownloadStarted(() => {
+    if (dlPageOpen) refreshDownloads();
+    if (popupMode !== 'download') openDownloadPopup();
+  }); } catch (e) { warn('onDownloadStarted 失败', e.message); }
   try { api.onZoom((state) => { if (state) applyZoomState(state); }); } catch (e) { warn('onZoom 失败', e.message); }
   try { api.onFullscreen((state) => { if (state) applyFullscreenState(state); }); } catch (e) { warn('onFullscreen 失败', e.message); }
   try { api.onOverlayReset(() => { syncOverlayReset(); }); } catch (e) { warn('onOverlayReset 失败', e.message); }
@@ -93,8 +105,8 @@ function init() {
     if (isSectionActive('privacy')) refreshPrivacyStats();
   }); } catch (e) { warn('onHistoryChanged 失败', e.message); }
   try { api.onSaveAsk((info) => {
-    openDownloadPanel();
-    showSaveAsk(info && info.filename);
+    // 弹窗未打开时主进程才会把询问发给主窗口：这里重新打开下载面板并带上询问
+    openDownloadPopup({ ask: info || {} });
   }); } catch (e) { warn('onSaveAsk 失败', e.message); }
   try { api.onFocusAddress(() => { const o = $('#omnibox'); if (o) { o.focus(); o.select(); } }); } catch (e) {}
   try { api.onToast((msg) => { if (msg) showToast(String(msg)); }); } catch (e) { warn('onToast 失败', e.message); }
@@ -105,6 +117,9 @@ function init() {
       if (eb) { eb.classList.toggle('open', popupMode === 'ext'); eb.setAttribute('aria-expanded', popupMode === 'ext' ? 'true' : 'false'); }
       const et = $('#engine-trigger');
       if (et) { et.classList.toggle('open', popupMode === 'engine'); et.setAttribute('aria-expanded', popupMode === 'engine' ? 'true' : 'false'); }
+      const db = $('#btn-download');
+      if (db) { db.classList.toggle('open', popupMode === 'download'); db.setAttribute('aria-expanded', popupMode === 'download' ? 'true' : 'false'); }
+      if (popupMode === 'download') { const dot = $('#download-dot'); if (dot) dot.classList.add('hidden'); }
     });
   } catch (e) { warn('onPopupState 失败', e.message); }
   try { api.onPopupEvent((ev) => { if (ev) handlePopupEvent(ev); }); } catch (e) { warn('onPopupEvent 失败', e.message); }
@@ -116,6 +131,7 @@ function init() {
     try { applyI18n(); applyTheme(); } catch (e) { warn('主题/文案', e.message); }
 
     defaultEngine = config.defaultSearchEngine || 'bing';
+    dlAutoTypes = Array.isArray(config.autoOpenTypes) ? config.autoOpenTypes.slice() : [];
     try { searchEngines = await api.getSearchEngines(); } catch (e) { searchEngines = []; warn('getSearchEngines', e.message); }
     try { renderEngineSelect(); renderSearchEngines(); refreshSettings(); } catch (e) { warn('渲染设置', e.message); }
 
@@ -275,13 +291,14 @@ function isSectionActive(name) {
 // 主进程复位遮罩（切换/新建标签时）：同步隐藏所有面板
 function syncOverlayReset() {
   overlayOn = false;
-  const ids = ['#settings-overlay', '#settings-panel', '#download-panel', '#bookmarks-panel'];
+  const ids = ['#settings-overlay', '#settings-panel', '#downloads-page', '#bookmarks-panel'];
   ids.forEach((sel) => { const el = $(sel); if (el) el.classList.add('hidden'); });
+  dlPageOpen = false;
+  clearInterval(dlPageTimer);
+  dlPageTimer = null;
   try { if (api && popupMode) api.closePopup(); } catch (_) { /* ignore */ }
   try { closePluginViewer(true); } catch (_) { /* ignore */ }
-  hideSaveAsk();
-  clearInterval(downloadTimer);
-  downloadTimer = null;
+  hideDlMenu();
 }
 
 // 时间显示：今天 HH:MM / 昨天 HH:MM / YYYY-MM-DD HH:MM
@@ -370,12 +387,13 @@ const CLOCK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 function closeBookmarksPanel() {
   const panel = $('#bookmarks-panel');
   if (panel) panel.classList.add('hidden');
-  if (isHidden('#settings-panel') && isHidden('#download-panel') && isHidden('#ext-panel')) setOverlay(false);
+  syncOverlay();
 }
 
 function openBookmarksPanel() {
   closeSettings();
-  closeDownloadPanel();
+  if (dlPageOpen) closeDownloadsPage();
+  closeDownloadPopup();
   closeExtPanel(true);
   closeEngineMenu(true);
   const panel = $('#bookmarks-panel');
@@ -544,48 +562,6 @@ async function loadHistoryList() {
   });
 }
 
-// ==================== 下载记录 ====================
-async function refreshDownloadHistory() {
-  const box = $('#download-history-list');
-  if (!box) return;
-  let list = [];
-  try { list = await api.listDownloadHistory(); } catch (e) { list = []; }
-  if (!list || !list.length) {
-    box.innerHTML = `<div class="dl-empty">${escapeHtml(t('download.historyEmpty'))}</div>`;
-    return;
-  }
-  box.innerHTML = list.map((d) => {
-    const st = t('download.status.' + (d.status || 'completed')) || d.status || '';
-    const ts = d.completedAt || d.createdAt;
-    const meta = [st, fmtSize(d.totalSize), ts ? fmtTime(new Date(ts).getTime()) : ''].filter(Boolean).join(' · ');
-    return `<div class="dl-hist-item" data-id="${escapeHtml(d.id)}" title="${escapeHtml(d.savePath || d.url || '')}">
-      <div class="dl-hist-main">
-        <div class="dl-hist-name">${escapeHtml(d.filename || d.url || d.id)}${d.isTorrent ? `<span class="dl-tag">${escapeHtml(t('download.torrent'))}</span>` : ''}</div>
-        <div class="dl-hist-meta">${escapeHtml(meta)}${d.savePath ? ' · ' + escapeHtml(t('download.savedTo')) + ' ' + escapeHtml(d.savePath) : ''}</div>
-      </div>
-      <div class="dl-hist-actions">
-        ${d.status === 'completed' && d.savePath ? `<button data-act="open" data-id="${escapeHtml(d.id)}">${escapeHtml(t('download.action.openFile'))}</button>` : ''}
-        <button data-act="del" data-id="${escapeHtml(d.id)}">${escapeHtml(t('download.action.deleteRecord'))}</button>
-      </div>
-    </div>`;
-  }).join('');
-  box.querySelectorAll('button[data-act]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const { act, id } = btn.dataset;
-      try {
-        if (act === 'open') {
-          const r = await api.openDownload(id);
-          if (r && r.ok === false && r.error) showToast(r.error);
-        } else if (act === 'del') {
-          await api.removeDownloadHistory(id);
-          showToast(t('download.recordRemoved'));
-        }
-      } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
-      refreshDownloadHistory();
-    });
-  });
-}
-
 // ==================== 清除浏览数据 ====================
 function readClearOptions() {
   const val = (sel) => { const el = $(sel); return !!(el && el.checked); };
@@ -627,7 +603,6 @@ async function runClearBrowsingData() {
   if (isSectionActive('history')) loadHistoryList();
   if (isSectionActive('bookmarks')) loadBookmarkManager();
   refreshDownloads();
-  refreshDownloadHistory();
   refreshStar();
   if (!isHidden('#bookmarks-panel')) renderBookmarksPanel();
 }
@@ -673,7 +648,8 @@ function applyUpdateState(s) {
 
 // ---------- 设置面板 ----------
 function openSettings() {
-  closeDownloadPanel();
+  if (dlPageOpen) closeDownloadsPage();
+  closeDownloadPopup();
   closeExtPanel(true);
   closeEngineMenu(true);
   const bm = $('#bookmarks-panel'); if (bm) bm.classList.add('hidden');
@@ -692,7 +668,7 @@ function closeSettings() {
   const ov = $('#settings-overlay'), panel = $('#settings-panel');
   if (ov) ov.classList.add('hidden');
   if (panel) panel.classList.add('hidden');
-  if (isHidden('#download-panel') && isHidden('#bookmarks-panel') && isHidden('#ext-panel')) setOverlay(false);
+  syncOverlay();
 }
 
 function refreshSettings() {
@@ -733,157 +709,436 @@ function switchSection(name) {
   }
 }
 
-// ---------- 下载 ----------
+// ==================== 下载（浮动下载面板 + 全屏下载管理页） ====================
+// 浮动下载面板运行在主进程的独立小窗（popup.html）中，不遮挡网页；
+// 这里保留数据层、全屏下载管理页（#downloads-page）以及主界面侧的面板触发。
+let downloadItems = [];
+let dlAutoTypes = [];          // 「始终打开这种类型的文件」列表
+let dlContextItem = null;      // 当前右键菜单对应的下载项
+let dlPageOpen = false;
+let dlPageCat = 'all';
+let dlPageQuery = '';
+let dlPageTimer = null;
+let dlLoaded = false; // 下载列表是否已完成首次加载（未加载前不校正分类）
+
+function dlHostOf(url) {
+  const u = String(url || '');
+  if (!/^https?:/i.test(u)) return '';
+  try { return new URL(u).hostname.replace(/^www\./i, ''); } catch (_) { return ''; }
+}
+
+function dlSubJoin(parts) {
+  return (parts || []).filter(Boolean).join('<span class="dot-sep">·</span>');
+}
+
 async function refreshDownloads() {
-  const box = $('#download-list');
-  if (!box) return;
-  let list;
-  try { list = await api.listDownloads(); } catch (e) {
-    box.innerHTML = `<div class="dl-empty">${escapeHtml(t('download.empty'))}</div>`;
-    return;
-  }
-  if (!list || !list.length) {
-    box.innerHTML = `<div class="dl-empty">${escapeHtml(t('download.empty'))}<br><span style="font-size:11px">${escapeHtml(t('download.emptyHint'))}</span></div>`;
-    return;
-  }
-  box.innerHTML = list.map((d) => {
-    const isTorrent = !!d.isTorrent;
-    const fetching = isTorrent && !(d.totalSize > 0) && (d.status === 'downloading' || d.status === 'queued');
-    const pct = d.totalSize > 0 ? Math.min(100, Math.round((d.downloaded / d.totalSize) * 100)) : 0;
-    const extra = d.status === 'downloading' ? ` · ${fmtSize(d.speed)}/s` : '';
-    const detail = d.status === 'error' ? ` · ${escapeHtml(d.error || '')}` : '';
-    const statusLabel = fetching ? t('download.torrentMeta') : t('download.status.' + d.status);
-    const sizeText = fetching ? fmtSize(d.downloaded || 0) : `${fmtSize(d.downloaded)} / ${fmtSize(d.totalSize)}`;
-    let actions = '';
-    if (d.status === 'downloading' || d.status === 'queued') actions = `<button data-act="pause" data-id="${d.id}">${escapeHtml(t('download.action.pause'))}</button>`;
-    else if (d.status === 'paused' || d.status === 'error') actions = `<button data-act="resume" data-id="${d.id}">${escapeHtml(t('download.action.resume'))}</button>`;
-    if (d.status === 'completed') actions += `<button data-act="open" data-id="${d.id}">${escapeHtml(t('download.action.open'))}</button>`;
-    actions += `<button data-act="cancel" data-id="${d.id}">${escapeHtml(t('download.action.cancel'))}</button>`;
-    return `<div class="dl-item">
-      <div class="dl-top"><span class="dl-name" title="${escapeHtml(d.savePath)}">${escapeHtml(d.filename)}${isTorrent ? `<span class="dl-tag">${escapeHtml(t('download.torrent'))}</span>` : ''}</span><span class="dl-size">${sizeText}</span></div>
-      <div class="dl-status"><span>${escapeHtml(statusLabel)}${extra}${detail}</span><span>${fetching ? '' : pct + '%'}</span></div>
-      <div class="dl-bar${fetching ? ' indeterminate' : ''}"><i style="width:${pct}%;background:${d.status === 'error' ? '#ea4335' : 'var(--accent)'}"></i></div>
-      <div class="dl-actions">${actions}</div>
-    </div>`;
-  }).join('');
-
-  box.querySelectorAll('button[data-act]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const { act, id } = btn.dataset;
-      try {
-        if (act === 'pause') await api.pauseDownload(id);
-        else if (act === 'resume') await api.resumeDownload(id);
-        else if (act === 'cancel') await api.cancelDownload(id);
-        else if (act === 'open') await api.openDownload(id);
-        refreshDownloads();
-      } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
-    });
-  });
-}
-
-// ---------- 下载面板：自动粘贴链接并下载 ----------
-function isDownloadable(text) {
-  return /^(https?:\/\/|magnet:\?)\S+$/i.test((text || '').trim());
-}
-
-async function autoPasteLink(silent) {
-  const input = $('#dl-url-input');
-  if (!input) return;
+  if (!api) return;
+  let active = [];
+  let history = [];
   try {
-    const text = await api.readClipboard();
-    const url = (text || '').trim();
-    if (isDownloadable(url)) {
-      input.value = url;
-      if (!silent) showToast(t('toast.pasted'));
-    } else if (!silent) {
-      showToast(t('toast.needUrl'));
-    }
-  } catch (e) { warn('读取剪贴板', e.message); }
+    const res = await Promise.all([api.listDownloads(), api.listDownloadHistory()]);
+    active = res[0] || [];
+    history = res[1] || [];
+  } catch (_) { /* 读取失败时保持空列表 */ }
+  downloadItems = GEDL.mergeItems(active, history);
+  dlLoaded = true;
+  if (dlPageOpen) renderDownloadsPage();
 }
 
-async function startLinkDownload() {
-  const input = $('#dl-url-input');
-  if (!input) return;
-  const url = input.value.trim();
-  if (!isDownloadable(url)) { showToast(t('toast.needUrl')); return; }
-  try {
-    await api.startDownload(url);
-    input.value = '';
-    showToast(t('toast.downloadStarted'));
-    refreshDownloads();
-  } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
-}
-
-function closeDownloadPanel() {
-  const panel = $('#download-panel');
-  if (panel) panel.classList.add('hidden');
-  // 关闭面板时取消未决的保存询问
-  const ask = $('#save-ask');
-  if (ask && !ask.classList.contains('hidden')) {
-    ask.classList.add('hidden');
-    try { api.answerSave('cancel'); } catch (_) { /* ignore */ }
-  }
-  clearInterval(downloadTimer);
-  downloadTimer = null;
-  if (isHidden('#settings-panel') && isHidden('#bookmarks-panel') && isHidden('#ext-panel')) setOverlay(false);
-}
-
-// 打开下载面板（不切换：面板已打开时保持）
-function openDownloadPanel() {
-  // 面板互斥
-  const ov = $('#settings-overlay'), sp = $('#settings-panel'), bm = $('#bookmarks-panel');
-  if (ov) ov.classList.add('hidden');
-  if (sp) sp.classList.add('hidden');
-  if (bm) bm.classList.add('hidden');
+// ---------- 浮动下载面板（独立小窗，由主进程展示） ----------
+function openDownloadPopup(extra) {
+  if (!api) return;
+  if (!isHidden('#settings-panel')) closeSettings();
+  if (!isHidden('#bookmarks-panel')) closeBookmarksPanel();
   closeExtPanel(true);
   closeEngineMenu(true);
-  const panel = $('#download-panel');
-  if (!panel) return;
-  panel.classList.remove('hidden');
-  const dot = $('#download-dot'); if (dot) dot.classList.add('hidden');
-  setOverlay(true);
-  autoPasteLink(true);   // 打开面板时自动读取剪贴板里的链接
-  refreshDownloads();
-  refreshDownloadHistory();
-  clearInterval(downloadTimer);
-  let tick = 0;
-  downloadTimer = setInterval(() => {
-    if (isHidden('#download-panel')) { clearInterval(downloadTimer); downloadTimer = null; return; }
-    refreshDownloads();
-    if ((++tick % 3) === 0) refreshDownloadHistory();
-  }, 1000);
+  hideDlMenu();
+  const btn = $('#btn-download');
+  const r = btn ? btn.getBoundingClientRect() : { right: window.innerWidth - 74, bottom: 80 };
+  const payload = Object.assign({
+    dark: document.body.classList.contains('theme-dark'),
+    right: Math.round(r.right),
+    bottom: Math.round(r.bottom + 4),
+    height: 480,
+  }, extra || {});
+  try { api.openPopup({ mode: 'download', payload }); } catch (e) { warn('打开下载面板失败', e.message); }
+}
+
+function closeDownloadPopup() {
+  if (popupMode === 'download') {
+    try { api.closePopup(); } catch (_) { /* ignore */ }
+  }
 }
 
 function toggleDownloadPanel() {
-  if (!isHidden('#download-panel')) { closeDownloadPanel(); return; }
-  openDownloadPanel();
+  if (popupMode === 'download') { closeDownloadPopup(); return; }
+  openDownloadPopup();
 }
 
-// ---------- 保存方式询问（打开 / 另存为 / 保存） ----------
-function showSaveAsk(filename) {
-  const box = $('#save-ask');
-  if (!box) return;
-  const nameEl = $('#save-ask-name');
-  if (nameEl) nameEl.textContent = filename || t('download.ask.unknownName') || '';
-  box.classList.remove('hidden');
-}
-
-function hideSaveAsk() {
-  const box = $('#save-ask');
-  if (box) box.classList.add('hidden');
-}
-
-async function answerSave(choice) {
-  hideSaveAsk();
+// ---------- 全屏下载管理页 ----------
+function openDownloadsPage(cat) {
+  if (!api) return;
+  hideDlMenu();
+  closeDownloadPopup();
+  if (!isHidden('#settings-panel')) closeSettings();
+  if (!isHidden('#bookmarks-panel')) closeBookmarksPanel();
+  closeExtPanel(true);
+  closeEngineMenu(true);
+  if (typeof cat === 'string') dlPageCat = cat;
+  const page = $('#downloads-page');
+  if (!page) return;
+  dlPageOpen = true;
+  page.classList.remove('hidden');
+  setOverlay(true);
+  const dot = $('#download-dot');
+  if (dot) dot.classList.add('hidden');
+  const inp = $('#dlp-search-input');
+  if (inp) inp.value = dlPageQuery;
+  renderDownloadsPage();
+  refreshDownloads();
+  // 自动打开类型可能已在下载面板里改过，进入页面时同步一次
   try {
-    const res = await api.answerSave(choice);
-    if (res && res.ok) {
-      showToast(t('toast.downloadSaved'));
-      refreshDownloads();
-    }
-  } catch (e) {
-    showToast(t('download.failed') + ': ' + e.message);
+    api.getConfig().then((cfg) => {
+      dlAutoTypes = Array.isArray(cfg && cfg.autoOpenTypes) ? cfg.autoOpenTypes.slice() : [];
+      if (config) config.autoOpenTypes = dlAutoTypes;
+    }).catch(() => {});
+  } catch (_) { /* ignore */ }
+  clearInterval(dlPageTimer);
+  dlPageTimer = setInterval(() => {
+    if (!dlPageOpen) { clearInterval(dlPageTimer); dlPageTimer = null; return; }
+    refreshDownloads();
+  }, 1000);
+}
+
+function closeDownloadsPage() {
+  if (!dlPageOpen) return;
+  dlPageOpen = false;
+  const page = $('#downloads-page');
+  if (page) page.classList.add('hidden');
+  hideDlMenu();
+  clearInterval(dlPageTimer);
+  dlPageTimer = null;
+  syncOverlay();
+}
+
+function dlCatCounts() {
+  const counts = { all: downloadItems.length, active: 0, failed: 0 };
+  GEDL.CATS.forEach((c) => { if (c.id !== 'all') counts[c.id] = 0; });
+  downloadItems.forEach((d) => {
+    GEDL.CATS.forEach((c) => {
+      if (c.id !== 'all' && GEDL.matchCat(d, c.id)) counts[c.id] = (counts[c.id] || 0) + 1;
+    });
+  });
+  return counts;
+}
+
+function renderDlpNav() {
+  const nav = $('#dlp-nav');
+  if (!nav) return;
+  const counts = dlCatCounts();
+  let html = '';
+  ['status', 'type'].forEach((g) => {
+    const items = GEDL.CATS.filter((c) => c.group === g);
+    const visible = items.filter((c) => g === 'status' || counts[c.id] > 0);
+    if (!visible.length) return;
+    html += `<div class="dlp-nav-group">${escapeHtml(t(g === 'status' ? 'download.cat.groupStatus' : 'download.cat.groupType'))}</div>`;
+    visible.forEach((c) => {
+      const active = c.id === dlPageCat;
+      html += `<button class="dlp-nav-item${active ? ' active' : ''}" type="button" data-cat="${escapeHtml(c.id)}">` +
+        GEDL.navIcon(c) +
+        `<span class="dlp-nav-label">${escapeHtml(t(c.label))}</span>` +
+        `<span class="dlp-nav-count">${counts[c.id] || 0}</span></button>`;
+    });
+  });
+  nav.innerHTML = html;
+}
+
+function dlpRowHtml(d) {
+  const idAttr = escapeHtml(d.id);
+  const isTorrent = !!(d.isTorrent || d._kind === 'magnet');
+  const tag = isTorrent ? `<span class="dl-tag">${escapeHtml(t('download.torrent'))}</span>` : '';
+  const name = escapeHtml(d.filename || d.url || d.id);
+  const icon = GEDL.fileIcon(d);
+  const time = d._ts ? fmtTime(d._ts) : '';
+  const host = dlHostOf(d.url);
+
+  if (d._active) {
+    const fetching = isTorrent && !(d.totalSize > 0) && (d.status === 'downloading' || d.status === 'queued');
+    const pct = d.totalSize > 0 ? Math.min(100, Math.round(((d.downloaded || 0) / d.totalSize) * 100)) : 0;
+    const statusLabel = GEDL.statusText(d, t);
+    const speed = d.status === 'downloading' && !fetching ? ` · ${fmtSize(d.speed || 0)}/s` : '';
+    const sizeText = fetching ? fmtSize(d.downloaded || 0) : `${fmtSize(d.downloaded || 0)} / ${fmtSize(d.totalSize || 0)}`;
+    const paused = d.status === 'paused';
+    return `<div class="dlp-row dlp-row-active${paused ? ' is-paused' : ''}" data-id="${idAttr}">
+      ${icon}
+      <div class="dlp-main">
+        <div class="dlp-name" title="${escapeHtml(d.savePath || d.filename || '')}">${name}${tag}</div>
+        <div class="dlp-sub">${dlSubJoin([
+          `<span class="sub-txt">${escapeHtml(statusLabel)}${speed}${pct ? ` · ${pct}%` : ''}</span>`,
+          `<span class="sub-txt">${escapeHtml(sizeText)}</span>`,
+          host ? `<span class="sub-txt">${escapeHtml(host)}</span>` : '',
+        ])}</div>
+        <div class="dlp-progress${fetching ? ' indeterminate' : ''}"><i style="width:${pct}%"></i></div>
+      </div>
+      <div class="dlp-actions">
+        ${paused
+          ? `<button class="dlp-icon-btn" type="button" data-row-act="resume" data-id="${idAttr}" title="${escapeHtml(t('download.action.resume'))}">${GEDL.menuIcon('play')}</button>`
+          : `<button class="dlp-icon-btn" type="button" data-row-act="pause" data-id="${idAttr}" title="${escapeHtml(t('download.action.pause'))}">${GEDL.menuIcon('pause')}</button>`}
+        <button class="dlp-icon-btn danger" type="button" data-row-act="cancel" data-id="${idAttr}" title="${escapeHtml(t('download.action.cancel'))}">${GEDL.menuIcon('remove')}</button>
+      </div>
+    </div>`;
   }
+
+  const status = d.status || 'completed';
+  const exists = d._exists;
+  const canRedownload = GEDL.urlCopyable(d.url);
+  const sizeText = Number(d.totalSize) > 0 ? fmtSize(d.totalSize) : '';
+  const meta = dlSubJoin([sizeText, time, host].map((x) => (x ? `<span class="sub-txt">${escapeHtml(x)}</span>` : '')));
+  let sub = '';
+  let actions = '';
+  if (status === 'completed') {
+    if (exists) {
+      sub = dlSubJoin([`<span class="sub-txt">${escapeHtml(t('download.status.completed'))}</span>`, meta]);
+      actions = `<button class="btn" type="button" data-row-act="open" data-id="${idAttr}">${escapeHtml(t('download.menu.openFile'))}</button>
+        <button class="dlp-icon-btn" type="button" data-row-act="folder" data-id="${idAttr}" title="${escapeHtml(t('download.menu.showInFolder'))}">${GEDL.menuIcon('folder')}</button>
+        <button class="dlp-icon-btn" type="button" data-row-act="more" data-id="${idAttr}" title="${escapeHtml(t('download.more'))}">${GEDL.menuIcon('more')}</button>`;
+    } else {
+      sub = dlSubJoin([`<span class="sub-txt">${escapeHtml(t('download.fileMissing'))}</span>`, meta]);
+      actions = (canRedownload ? `<button class="btn" type="button" data-row-act="redownload" data-id="${idAttr}">${escapeHtml(t('download.menu.redownload'))}</button>` : '') +
+        `<button class="dlp-icon-btn danger" type="button" data-row-act="remove" data-id="${idAttr}" title="${escapeHtml(t('download.menu.removeFromList'))}">${GEDL.menuIcon('remove')}</button>`;
+    }
+  } else if (status === 'error') {
+    sub = dlSubJoin([
+      `<span class="sub-err">${escapeHtml(t('download.status.error'))}${d.error ? ` · ${escapeHtml(d.error)}` : ''}</span>`,
+      meta,
+    ]);
+    actions = (canRedownload ? `<button class="btn" type="button" data-row-act="redownload" data-id="${idAttr}">${escapeHtml(t('download.retry'))}</button>` : '') +
+      `<button class="dlp-icon-btn danger" type="button" data-row-act="remove" data-id="${idAttr}" title="${escapeHtml(t('download.menu.removeFromList'))}">${GEDL.menuIcon('remove')}</button>`;
+  } else {
+    sub = dlSubJoin([`<span class="sub-txt">${escapeHtml(t('download.status.canceled'))}</span>`, meta]);
+    actions = (canRedownload ? `<button class="btn" type="button" data-row-act="redownload" data-id="${idAttr}">${escapeHtml(t('download.menu.redownload'))}</button>` : '') +
+      `<button class="dlp-icon-btn danger" type="button" data-row-act="remove" data-id="${idAttr}" title="${escapeHtml(t('download.menu.removeFromList'))}">${GEDL.menuIcon('remove')}</button>`;
+  }
+  const title = d.savePath ? `${d.filename || ''}\n${d.savePath}` : (d.url || d.filename || '');
+  return `<div class="dlp-row${exists ? '' : ' is-missing'}" data-id="${idAttr}">
+    ${icon}
+    <div class="dlp-main">
+      <div class="dlp-name" title="${escapeHtml(title)}">${name}${tag}</div>
+      <div class="dlp-sub">${sub}</div>
+    </div>
+    <div class="dlp-actions">${actions}</div>
+  </div>`;
+}
+
+function renderDownloadsPage() {
+  if (!dlPageOpen) return;
+  const listBox = $('#dlp-list');
+  if (!listBox) return;
+  // 当前类型分类里已没有项目时回到「全部」
+  const sel = GEDL.CATS.find((c) => c.id === dlPageCat);
+  if (dlLoaded && sel && sel.group === 'type' && !downloadItems.some((d) => GEDL.matchCat(d, dlPageCat))) dlPageCat = 'all';
+  renderDlpNav();
+  const cat = GEDL.CATS.find((c) => c.id === dlPageCat) || GEDL.CATS[0];
+  const titleEl = $('#dlp-cat-title');
+  if (titleEl) titleEl.textContent = t(cat.label);
+  const kw = dlPageQuery.trim().toLowerCase();
+  const filtered = downloadItems.filter((d) => GEDL.matchCat(d, dlPageCat) && (!kw ||
+    String(d.filename || '').toLowerCase().includes(kw) || String(d.url || '').toLowerCase().includes(kw)));
+  const countEl = $('#dlp-cat-count');
+  if (countEl) countEl.textContent = filtered.length ? t('download.count', filtered.length) : '';
+  if (!filtered.length) {
+    const text = kw ? t('download.noResults') : (dlPageCat === 'all' ? t('download.empty') : t('download.catEmpty'));
+    const hint = kw ? '' : t('download.emptyHint');
+    listBox.innerHTML = `<div class="dlp-empty"><div class="dlp-empty-icon">${GEDL.menuIcon('folder')}</div><b>${escapeHtml(text)}</b>${hint ? `<div>${escapeHtml(hint)}</div>` : ''}</div>`;
+    return;
+  }
+  // 按完成时间分组：今天 / 昨天 / 最近 7 天 / 更早
+  const day0 = new Date();
+  day0.setHours(0, 0, 0, 0);
+  const t0 = day0.getTime();
+  const groups = [
+    { key: 'today', min: t0, max: Infinity },
+    { key: 'yesterday', min: t0 - 86400000, max: t0 },
+    { key: 'week', min: t0 - 7 * 86400000, max: t0 - 86400000 },
+    { key: 'earlier', min: -Infinity, max: t0 - 7 * 86400000 },
+  ];
+  let html = '';
+  groups.forEach((g) => {
+    const arr = filtered.filter((d) => d._ts >= g.min && d._ts < g.max);
+    if (!arr.length) return;
+    html += `<div class="dlp-group-title">${escapeHtml(t('download.group.' + g.key))}</div>` + arr.map(dlpRowHtml).join('');
+  });
+  listBox.innerHTML = html;
+}
+
+// ---------- 全屏页右键菜单 / 行操作 ----------
+function placeDlMenu(menu, x, y, alignRight) {
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  menu.classList.remove('hidden');
+  const r = menu.getBoundingClientRect();
+  const pad = 8;
+  let left = alignRight ? x - r.width : x;
+  let top = y;
+  left = Math.max(pad, Math.min(left, window.innerWidth - r.width - pad));
+  if (top + r.height > window.innerHeight - pad) top = Math.max(pad, window.innerHeight - r.height - pad);
+  top = Math.max(pad, top);
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+}
+
+function hideDlMenu() {
+  const menu = $('#dlp-menu');
+  if (menu) menu.classList.add('hidden');
+  dlContextItem = null;
+}
+
+function openDownloadContextMenu(item, x, y, alignRight) {
+  const menu = $('#dlp-menu');
+  if (!menu || !item) return;
+  dlContextItem = item;
+  menu.innerHTML = GEDL.renderMenu(GEDL.buildMenu(item, t, dlAutoTypes));
+  placeDlMenu(menu, x, y, !!alignRight);
+}
+
+async function dlCopyLink(item) {
+  if (!item || !GEDL.urlCopyable(item.url)) return;
+  try {
+    api.writeClipboard(item.url);
+    showToast(t('download.linkCopied'));
+  } catch (_) { /* ignore */ }
+}
+
+async function dlToggleAuto(item) {
+  if (!item || !item._ext) return;
+  const on = !dlAutoTypes.includes(item._ext);
+  try {
+    const r = await api.setAutoOpenType(item._ext, on);
+    if (r && r.ok) {
+      dlAutoTypes = r.autoOpenTypes || [];
+      if (config) config.autoOpenTypes = dlAutoTypes;
+      showToast(t(on ? 'download.autoOpenOn' : 'download.autoOpenOff', item._ext));
+    } else {
+      showToast((r && r.error) || t('download.failed'));
+    }
+  } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
+}
+
+async function dlDoAction(act, id) {
+  const item = downloadItems.find((x) => x.id === id);
+  try {
+    if (act === 'pause') await api.pauseDownload(id);
+    else if (act === 'resume') await api.resumeDownload(id);
+    else if (act === 'cancel') await api.cancelDownload(id);
+    else if (act === 'open') {
+      const r = await api.openDownloadFile(id);
+      if (r && r.ok === false) showToast((r.missing && t('download.fileMissing')) || r.error || t('download.failed'));
+    } else if (act === 'folder') {
+      const r = await api.showDownloadInFolder(id);
+      if (r && r.ok === false) showToast((r.missing && t('download.fileMissing')) || r.error || t('download.failed'));
+    } else if (act === 'delete-file') {
+      const r = await api.deleteDownloadFile(id);
+      if (r && r.ok === false) showToast(r.error || t('download.failed'));
+      else showToast(t('download.fileDeleted'));
+    } else if (act === 'remove') {
+      await api.removeDownloadHistory(id);
+      showToast(t('download.recordRemoved'));
+    } else if (act === 'redownload') {
+      if (!item || !GEDL.urlCopyable(item.url)) return;
+      const r = await api.redownload({ url: item.url, filename: item.filename });
+      if (r && r.ok === false) showToast(r.error || t('download.failed'));
+    }
+  } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
+  refreshDownloads();
+}
+
+async function handleDownloadMenuClick(e) {
+  const btn = e.target.closest('[data-menu-act]');
+  if (!btn) return;
+  const act = btn.dataset.menuAct;
+  const item = dlContextItem;
+  hideDlMenu();
+  if (!item) return;
+  if (act === 'copy-link') { dlCopyLink(item); return; }
+  if (act === 'toggle-auto') { await dlToggleAuto(item); return; }
+  await dlDoAction(act, item.id);
+}
+
+function initDownloadsPageEvents() {
+  on('#dlp-back', 'click', closeDownloadsPage);
+  on('#dlp-open-folder', 'click', async () => {
+    try {
+      const r = await api.openDownloadFolder();
+      if (r && r.ok === false) showToast(r.error || t('download.failed'));
+    } catch (e) { warn('打开下载目录', e.message); }
+  });
+  on('#dlp-clear', 'click', async () => {
+    if (!confirm(t('download.historyClearConfirm'))) return;
+    try { await api.clearDownloadHistory(0); showToast(t('download.historyCleared')); refreshDownloads(); } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
+  });
+  const nav = $('#dlp-nav');
+  if (nav) nav.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-cat]');
+    if (!btn) return;
+    dlPageCat = btn.dataset.cat;
+    hideDlMenu();
+    const content = $('#dlp-content');
+    if (content) content.scrollTop = 0;
+    renderDownloadsPage();
+  });
+  const search = $('#dlp-search-input');
+  if (search) search.addEventListener('input', () => {
+    dlPageQuery = search.value || '';
+    renderDownloadsPage();
+  });
+  const list = $('#dlp-list');
+  if (list) {
+    list.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-row-act]');
+      if (!btn) return;
+      e.stopPropagation();
+      const act = btn.dataset.rowAct;
+      const id = btn.dataset.id;
+      if (act === 'more') {
+        const item = downloadItems.find((x) => x.id === id);
+        const rect = btn.getBoundingClientRect();
+        if (item) {
+          if (dlContextItem && dlContextItem.id === item.id) { hideDlMenu(); return; }
+          openDownloadContextMenu(item, rect.right, rect.bottom + 4, true);
+        }
+        return;
+      }
+      hideDlMenu();
+      dlDoAction(act, id);
+    });
+    list.addEventListener('contextmenu', (e) => {
+      const row = e.target.closest('.dlp-row');
+      if (!row) return;
+      e.preventDefault();
+      const item = downloadItems.find((x) => x.id === row.dataset.id);
+      if (item) openDownloadContextMenu(item, e.clientX, e.clientY, false);
+    });
+    list.addEventListener('dblclick', (e) => {
+      const row = e.target.closest('.dlp-row');
+      if (!row || e.target.closest('button')) return;
+      const item = downloadItems.find((x) => x.id === row.dataset.id);
+      if (item && item.status === 'completed' && item._exists) dlDoAction('open', item.id);
+    });
+  }
+  const menu = $('#dlp-menu');
+  if (menu) {
+    menu.addEventListener('click', (e) => { e.stopPropagation(); handleDownloadMenuClick(e); });
+    menu.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+  document.addEventListener('mousedown', (e) => {
+    if (!e.target.closest('#dlp-menu')) hideDlMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const m = $('#dlp-menu');
+    if (m && !m.classList.contains('hidden')) { e.preventDefault(); hideDlMenu(); return; }
+    if (dlPageOpen) { e.preventDefault(); closeDownloadsPage(); }
+  });
 }
 
 // ---------- 事件绑定（同步、最先执行） ----------
@@ -920,9 +1175,9 @@ function bindEvents() {
   // 插件菜单（Edge 风格浮动窗口）
   on('#btn-extensions', 'click', (e) => { e.stopPropagation(); toggleExtPanel(); });
 
-  // 下载按钮
+  // 下载按钮：打开浮动下载面板（独立小窗，不遮挡网页）
   on('#btn-download', 'click', toggleDownloadPanel);
-  on('#download-close', 'click', closeDownloadPanel);
+  initDownloadsPageEvents();
   on('#btn-bookmarks', 'click', toggleBookmarksPanel);
   on('#bookmarks-close', 'click', closeBookmarksPanel);
   const bmSearch = $('#bm-panel-search');
@@ -934,14 +1189,6 @@ function bindEvents() {
   on('#btn-star', 'click', onStarClick);
   on('#zoom-badge', 'click', () => { api.setZoom('reset'); showToast(t('toast.zoomReset')); });
   on('#btn-fullscreen', 'click', () => { try { api.toggleFullscreen(); } catch (e) { warn(e.message); } });
-  on('#dl-history-clear', 'click', async () => {
-    if (!confirm(t('download.historyClearConfirm'))) return;
-    try {
-      await api.clearDownloadHistory(0);
-      showToast(t('download.historyCleared'));
-      refreshDownloadHistory();
-    } catch (e) { showToast(t('download.failed') + ': ' + e.message); }
-  });
 
   // 设置：历史记录 / 收藏夹 / 清除浏览数据
   const hSearch = $('#history-search');
@@ -965,22 +1212,6 @@ function bindEvents() {
   });
   on('#bmgr-clear', 'click', clearAllBookmarks);
   on('#clear-now-btn', 'click', runClearBrowsingData);
-  on('#open-download-dir', 'click', async () => {
-    try {
-      const list = await api.listDownloads();
-      if (list && list.length) api.openDownload(list[0].id);
-    } catch (e) { warn('打开下载目录', e.message); }
-  });
-  on('#dl-paste-btn', 'click', () => autoPasteLink(false));
-  on('#dl-start-btn', 'click', startLinkDownload);
-  on('#save-ask-open', 'click', () => answerSave('open'));
-  on('#save-ask-saveas', 'click', () => answerSave('saveAs'));
-  on('#save-ask-save', 'click', () => answerSave('save'));
-  on('#save-ask-cancel', 'click', () => answerSave('cancel'));
-  const dlInput = $('#dl-url-input');
-  if (dlInput) dlInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') startLinkDownload();
-  });
 
   // 设置按钮
   on('#btn-settings', 'click', () => {
@@ -1080,9 +1311,7 @@ function bindEvents() {
   // 点击面板外部关闭（不含按钮与面板本身；设置面板有独立遮罩）
   document.addEventListener('mousedown', (e) => {
     if (e.target.closest('#settings-panel') || e.target.closest('#btn-settings') || e.target.closest('#settings-overlay')) return;
-    if (!isHidden('#download-panel') && !e.target.closest('#download-panel') && !e.target.closest('#btn-download')) {
-      closeDownloadPanel();
-    }
+    if (e.target.closest('#downloads-page')) return;
     if (!isHidden('#bookmarks-panel') && !e.target.closest('#bookmarks-panel') && !e.target.closest('#btn-bookmarks')) {
       closeBookmarksPanel();
     }
@@ -1256,7 +1485,7 @@ function openExtPanel() {
   const btn = $('#btn-extensions');
   if (!btn) return;
   if (!isHidden('#settings-panel')) closeSettings();
-  if (!isHidden('#download-panel')) closeDownloadPanel();
+  closeDownloadPopup();
   if (!isHidden('#bookmarks-panel')) closeBookmarksPanel();
   if (popupMode === 'engine') closeEngineMenu();
   const r = btn.getBoundingClientRect();
@@ -1289,6 +1518,10 @@ function handlePopupEvent(ev) {
     runPluginAction(id);
     return;
   }
+  if (type === 'open-downloads') {
+    openDownloadsPage();
+    return;
+  }
   if (type === 'ext-manage' || type === 'ext-store') {
     openSettings();
     switchSection('plugins');
@@ -1316,7 +1549,7 @@ function closePluginViewer(silent) {
   const root = $('#pv-root'); if (root) root.innerHTML = '';
   const icon = $('#pv-icon'); if (icon) icon.innerHTML = '';
   const sub = $('#pv-sub'); if (sub) sub.textContent = '';
-  if (!silent && isHidden('#settings-panel') && isHidden('#download-panel') && isHidden('#bookmarks-panel')) setOverlay(false);
+  if (!silent) syncOverlay();
 }
 
 function openPluginViewer(pid, opts) {
@@ -1325,7 +1558,8 @@ function openPluginViewer(pid, opts) {
   // 关闭其它面板，避免互相遮挡
   if (!isHidden('#settings-panel')) closeSettings();
   if (!isHidden('#bookmarks-panel')) closeBookmarksPanel();
-  if (!isHidden('#download-panel')) closeDownloadPanel();
+  if (dlPageOpen) closeDownloadsPage();
+  closeDownloadPopup();
   const el = $('#plugin-viewer');
   if (!el) return null;
   activeViewer = { pid, onClose: typeof o.onClose === 'function' ? o.onClose : null };
