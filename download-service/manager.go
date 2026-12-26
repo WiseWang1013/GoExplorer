@@ -644,8 +644,14 @@ func (m *Manager) Resume(id string) error {
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	d.Status = StatusQueued
 	d.Error = ""
+	isTorrent := d.IsTorrent
+	dir := filepath.Dir(d.SavePath)
 	d.mu.Unlock()
-	go m.run(d)
+	if isTorrent {
+		go m.runTorrent(d, dir)
+	} else {
+		go m.run(d)
+	}
 	return nil
 }
 

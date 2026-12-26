@@ -14,7 +14,21 @@ import (
 	"time"
 
 	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/storage"
 )
+
+// 公共 Tracker 列表：磁力链接没有 tr 参数时，仅靠 DHT 找种子不稳定（实测经常 90s 超时），
+// 追加这些公开 Tracker 可以把元数据获取从分钟级缩短到 2 秒左右，并发现更多做种节点。
+var publicTrackers = [][]string{{
+	"udp://tracker.opentrackr.org:1337/announce",
+	"udp://open.stealth.si:80/announce",
+	"udp://tracker.torrent.eu.org:451/announce",
+	"udp://tracker.moeking.me:6969/announce",
+	"udp://explodie.org:6969/announce",
+	"udp://tracker.openbittorrent.com:6969/announce",
+	"https://tracker.gbitt.info:443/announce",
+	"udp://tracker-udp.gbitt.info:80/announce",
+}}
 
 // ---------- 磁力链接（BitTorrent / magnet:）支持 ----------
 
@@ -137,8 +151,6 @@ func (m *Manager) runTorrent(d *Download, dir string) {
 		return
 	}
 
-	_ = os.RemoveAll(d.torrentDir)
-	_ = os.Remove(d.metaPath)
 	d.mu.Lock()
 	d.Status = StatusCompleted
 	now := time.Now()
@@ -151,8 +163,6 @@ func (m *Manager) runTorrent(d *Download, dir string) {
 
 // failTorrent 标记磁力任务失败并写入下载记录
 func (m *Manager) failTorrent(d *Download, err error) {
-	_ = os.RemoveAll(d.torrentDir)
-	_ = os.Remove(d.metaPath)
 	d.mu.Lock()
 	d.Status = StatusError
 	d.Error = err.Error()
@@ -193,24 +203,47 @@ func (m *Manager) torrentStatsLoop(d *Download, stop <-chan struct{}) {
 // torrentDownload 实际的 BT 下载流程（支持暂停后恢复：重新加入磁力会校验已落盘的旧分片）
 func (m *Manager) torrentDownload(d *Download, dir string) error {
 	ctx := d.ctx
+	if err := os.MkdirAll(d.torrentDir, 0755); err != nil {
+		return fmt.Errorf("无法准备磁力临时目录: %w", err)
+	}
 	cfg := torrent.NewDefaultClientConfig()
 	cfg.DataDir = d.torrentDir
-	cfg.NoUpload = true          // 不做种，仅下载
+	// 下载过程中允许上传已拿到的分片，才能和其它下载者做以物易物（tit-for-tat）；
+	// Seed=false 保证下载完成后立即停止做种，不会长期占用上行。
+	cfg.NoUpload = false
 	cfg.Seed = false
 	cfg.DisableIPv6 = true       // 不少家用网络 IPv6 不通，禁用可加快连接
 	cfg.NoDefaultPortForwarding = true
 	cfg.ListenPort = randomPort()
+	// 默认 mmap 存储会在拿到元数据时把整个文件一次性预分配（例如 7GB 立刻占满磁盘），
+	// 改用经典文件 IO，只按实际收到的分片写入，避免刚开任务就吃掉数 GB 空间。
+	cfg.DefaultStorage = storage.NewFileOpts(storage.NewFileClientOpts{
+		ClientBaseDir: d.torrentDir,
+		DisableMmap:   true,
+	})
 
 	cl, err := torrent.NewClient(cfg)
 	if err != nil {
 		return fmt.Errorf("初始化磁力客户端失败: %w", err)
 	}
-	defer cl.Close()
+	// 在客户端关闭、文件句柄释放之后再清理临时目录；否则取消/暂停时删除会被占用中的 .part 文件卡住。
+	defer func() {
+		_ = cl.Close()
+		d.mu.Lock()
+		paused := d.Status == StatusPaused
+		d.mu.Unlock()
+		if paused {
+			return // 暂停保留分片，方便断点续传
+		}
+		_ = os.RemoveAll(d.torrentDir)
+		_ = os.Remove(d.metaPath)
+	}()
 
 	t, err := cl.AddMagnet(d.URL)
 	if err != nil {
 		return fmt.Errorf("磁力链接无效: %w", err)
 	}
+	t.AddTrackers(publicTrackers)
 
 	// 1) 等待种子元数据（DHT / Tracker / 磁力缓存）
 	select {
