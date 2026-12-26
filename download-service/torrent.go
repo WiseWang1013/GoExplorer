@@ -109,11 +109,11 @@ func (m *Manager) CreateTorrent(rawURL, filename, saveDir string) (*Download, er
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Download{
 		ID: id, URL: raw, Filename: filename,
-		SavePath:   filepath.Join(dir, filename),
-		Status:     StatusQueued,
+		SavePath:    filepath.Join(dir, filename),
+		Status:      StatusQueued,
 		Connections: m.cfg.MaxConnections,
-		CreatedAt:  time.Now(),
-		ctx:        ctx, cancel: cancel,
+		CreatedAt:   time.Now(),
+		ctx:         ctx, cancel: cancel,
 		IsTorrent:  true,
 		torrentDir: filepath.Join(m.metaDir, "torrent-"+id),
 		metaPath:   filepath.Join(m.metaDir, id+".json"),
@@ -158,6 +158,7 @@ func (m *Manager) runTorrent(d *Download, dir string) {
 	d.Speed = 0
 	d.mu.Unlock()
 	m.recordHistory(d, StatusCompleted, "")
+	m.detach(d.ID)
 	log.Printf("[磁力完成] %s → %s", d.Filename, d.SavePath)
 }
 
@@ -168,7 +169,12 @@ func (m *Manager) failTorrent(d *Download, err error) {
 	d.Error = err.Error()
 	d.Speed = 0
 	d.mu.Unlock()
+	_ = os.Remove(d.metaPath)
+	if d.torrentDir != "" {
+		_ = os.RemoveAll(d.torrentDir)
+	}
 	m.recordHistory(d, StatusError, err.Error())
+	m.detach(d.ID)
 	log.Printf("[磁力失败] %s: %v", d.Filename, err)
 }
 
@@ -212,7 +218,7 @@ func (m *Manager) torrentDownload(d *Download, dir string) error {
 	// Seed=false 保证下载完成后立即停止做种，不会长期占用上行。
 	cfg.NoUpload = false
 	cfg.Seed = false
-	cfg.DisableIPv6 = true       // 不少家用网络 IPv6 不通，禁用可加快连接
+	cfg.DisableIPv6 = true // 不少家用网络 IPv6 不通，禁用可加快连接
 	cfg.NoDefaultPortForwarding = true
 	cfg.ListenPort = randomPort()
 	// 默认 mmap 存储会在拿到元数据时把整个文件一次性预分配（例如 7GB 立刻占满磁盘），

@@ -413,12 +413,16 @@ func (m *Manager) CreateInline(rawURL, filename, dataBase64, saveDir string) (*D
 	d.chunkDone = make([]atomic.Int64, 1)
 	d.chunkDone[0].Store(int64(len(data)))
 	d.totalDone.Store(int64(len(data)))
-	m.mu.Lock()
-	m.downloads[id] = d
-	m.mu.Unlock()
 	m.recordHistory(d, StatusCompleted, "")
 	log.Printf("[内联保存] %s (%d 字节)", d.Filename, len(data))
 	return d, nil
+}
+
+// detach 把已经结束的任务移出进行中列表（历史记录保留在 history.json）
+func (m *Manager) detach(id string) {
+	m.mu.Lock()
+	delete(m.downloads, id)
+	m.mu.Unlock()
 }
 
 // run 执行下载（分块并发 + 进度统计 + 完成后落地）；磁力任务转入 BT 下载流程
@@ -495,6 +499,7 @@ func (m *Manager) run(d *Download) {
 	d.Speed = 0
 	d.mu.Unlock()
 	m.recordHistory(d, StatusCompleted, "")
+	m.detach(d.ID)
 	log.Printf("[下载完成] %s", d.Filename)
 }
 
@@ -601,8 +606,13 @@ func (m *Manager) fail(d *Download, err error) {
 	d.mu.Lock()
 	d.Status = StatusError
 	d.Error = err.Error()
+	d.Speed = 0
 	d.mu.Unlock()
+	// 失败任务进入下载记录供重试/删除，不再停留在进行中列表；同时清理半成品与断点元数据
+	_ = os.Remove(d.tmpPath)
+	_ = os.Remove(d.metaPath)
 	m.recordHistory(d, StatusError, err.Error())
+	m.detach(d.ID)
 	log.Printf("[下载失败] %s: %v", d.Filename, err)
 }
 
@@ -665,6 +675,7 @@ func (m *Manager) Cancel(id string) error {
 		_ = os.RemoveAll(d.torrentDir)
 	}
 	m.recordHistory(d, StatusCanceled, "")
+	m.detach(id)
 	return nil
 }
 
