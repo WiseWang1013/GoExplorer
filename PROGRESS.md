@@ -201,3 +201,47 @@
 - `node --check` 全部改动文件通过；`go vet ./download-service/` 无告警。
 - 测试产生的样例历史、样例文件、遗留种子临时目录已全部清理，`data/downloads` 仅保留空的 `.goexplorer/history.json`；`build-cache/` 临时脚本与截图已删除；测试服务与开发实例进程已结束。
 - 本轮未重新打包安装包与 Release，版本号仍为 `1.0.0-beta.3`（安装版需重新打包后才能看到本次下载界面改动）。
+
+## 2026-12-26：1.0.0-beta.4 构建与发布（下载界面重做）
+
+### 1. 版本升级与安装向导
+- 版本号：`package.json`、`installer/native/Core.cs`（`AppInfo.Version`）、`installer/sources.js` 下载源 URL 统一为 `1.0.0-beta.4`；`scripts/upload-release.js` 的 Release 说明新增「1.0.0-beta.4 更新（下载界面重做）」段，并按实际产物校正离线包体积描述；`docs/ANDROID-PORT-PLAN.md` 桌面版引用同步。
+- 提交 `90842ec`，标签 `v1.0.0-beta.4` 已推送 GitHub 与 Gitee。
+
+### 2. 构建
+- Go 下载服务重编译：x64 17,740,288 字节（sha256 `e94031c4…`）、x86 16,584,192 字节（sha256 `c031d043…`），与三个变体包内 `resources/bin/goexplorer-download.exe` 哈希逐一核对一致。
+- `scripts/build-variants.js` 重建三变体（本机 `build-cache` 已清空，Electron 缓存重新下载）：x64 161.7MB / x86 98.8MB / Win7x64 104.4MB。构建过程中 WorkBuddy 的 safe-delete shim 拒绝删除 `build-cache/tmp/t-*` 临时目录（报 `SAFE_DELETE_BULK_CONFIRM_REQUIRED`），仅产生日志噪声，不影响产物与 manifest。
+- 核对产物：包内 `resources/app.asar` 含 `src/renderer/download-ui.js`、`download-ui.css`、`popup.html`，`package.json` 版本 `1.0.0-beta.4`。
+- `scripts/build-setup.js`：联网版 `GoExplorer-Setup-1.0.0-beta.4.exe`（0.90MB）+ 三个离线包（x64 162.6MB / x86 99.7MB / Win7x64 105.3MB）。
+- 插曲：验证 asar 时用 `asar extract-file package.json` 误将精简版 package.json 覆盖回项目根目录，已从 git 还原并重新应用版本号（后续构建只用 `manifest.json` 的版本，产物不受影响）。
+
+### 3. 发布结果
+- GitHub Release `v1.0.0-beta.4`（id 498317877）：8 个附件全部上传成功（3 个变体 zip、联网 Setup、3 个离线 Setup、manifest.json）；旧版 beta.3 的 8 个附件已删除，beta.1–beta.3 仅保留 Release 记录与标签。
+- Gitee Release `v1.0.0-beta.4`（id 1519504）：先删除 beta.3 的 8 个旧附件（365.8MB）释放配额，再上传 8 个附件（3 个 zip 共 6 个分卷 + 联网 Setup + manifest.json，合计 365.9MB）。
+- 两端线上 `manifest.json` 与本地 SHA-256 一致（`e793e33b…`）。
+
+### 4. 打包版冒烟测试
+- 解压 `win-x64` 变体并以演示模式（`GOEXPLORER_DEMO=1`，端口 18799，CDP 9444）启动：点击工具栏下载按钮弹出 404×302 浮动面板（标题「下载」、空态正常）；头部「⋯ → 打开下载界面」成功进入全屏管理页（全部 / 进行中 / 未完成 + 空态）；用本地临时 HTTP 源实际下载 `pack-check.txt`，完成后立即归档为「已完成 · 64.0 KB · 今天 19:07 · 127.0.0.1」，分类导航出现「文档1」、计数「1 个项目」。
+- 测试进程、临时数据、`build-cache/`（清理脚本、解压目录、Electron 缓存、Gitee 分卷）与空的 `build-out/` 已全部清理。
+
+## 2026-12-26：1.0.0-beta.4 构建与发布（下载界面重做）
+
+### 1. 版本升级与安装向导
+- 版本号：`package.json`、`installer/native/Core.cs`（`AppInfo.Version`）、`installer/sources.js` 下载源 URL 统一为 `1.0.0-beta.4`；`scripts/upload-release.js` 的 Release 说明新增「1.0.0-beta.4 更新（下载界面重做）」段，并按实际产物校正离线包体积描述；`docs/ANDROID-PORT-PLAN.md` 桌面版引用同步。
+- 提交 `90842ec`，标签 `v1.0.0-beta.4` 已推送 GitHub 与 Gitee。
+
+### 2. 构建
+- Go 下载服务重编译：x64 17,740,288 字节（sha256 `e94031c4…`）、x86 16,584,192 字节（sha256 `c031d043…`），与三个变体包内 `resources/bin/goexplorer-download.exe` 哈希逐一核对一致。
+- `scripts/build-variants.js` 重建三变体（本机 `build-cache` 已清空，Electron 缓存重新下载）：x64 161.7MB / x86 98.8MB / Win7x64 104.4MB。构建过程中 WorkBuddy 的 safe-delete shim 拒绝删除 `build-cache/tmp/t-*` 临时目录（报 `SAFE_DELETE_BULK_CONFIRM_REQUIRED`），仅产生日志噪声，不影响产物与 manifest。
+- 核对产物：包内 `resources/app.asar` 含 `src/renderer/download-ui.js`、`download-ui.css`、`popup.html`，`package.json` 版本 `1.0.0-beta.4`。
+- `scripts/build-setup.js`：联网版 `GoExplorer-Setup-1.0.0-beta.4.exe`（0.90MB）+ 三个离线包（x64 162.6MB / x86 99.7MB / Win7x64 105.3MB）。
+- 插曲：验证 asar 时用 `asar extract-file package.json` 误将精简版 package.json 覆盖回项目根目录，已从 git 还原并重新应用版本号（后续构建只用 `manifest.json` 的版本，产物不受影响）。
+
+### 3. 发布结果
+- GitHub Release `v1.0.0-beta.4`（id 498317877）：8 个附件全部上传成功（3 个变体 zip、联网 Setup、3 个离线 Setup、manifest.json）；旧版 beta.3 的 8 个附件已删除，beta.1–beta.3 仅保留 Release 记录与标签。
+- Gitee Release `v1.0.0-beta.4`（id 1519504）：先删除 beta.3 的 8 个旧附件（365.8MB）释放配额，再上传 8 个附件（3 个 zip 共 6 个分卷 + 联网 Setup + manifest.json，合计 365.9MB）。
+- 两端线上 `manifest.json` 与本地 SHA-256 一致（`e793e33b…`）。
+
+### 4. 打包版冒烟测试
+- 解压 `win-x64` 变体并以演示模式（`GOEXPLORER_DEMO=1`，端口 18799，CDP 9444）启动：点击工具栏下载按钮弹出 404×302 浮动面板（标题「下载」、空态正常）；头部「⋯ → 打开下载界面」成功进入全屏管理页（全部 / 进行中 / 未完成 + 空态）；用本地临时 HTTP 源实际下载 `pack-check.txt`，完成后立即归档为「已完成 · 64.0 KB · 今天 19:07 · 127.0.0.1」，分类导航出现「文档1」、计数「1 个项目」。
+- 测试进程、临时数据、`build-cache/`（清理脚本、解压目录、Electron 缓存、Gitee 分卷）与空的 `build-out/` 已全部清理。
