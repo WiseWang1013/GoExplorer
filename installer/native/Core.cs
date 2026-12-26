@@ -224,7 +224,7 @@ namespace GoExplorerSetup
     public static class AppInfo
     {
         public const string AppTitle = "Go Explorer";
-        public static string Version = "1.0.0-beta.2";
+        public static string Version = "1.0.0-beta.3";
         public static Dictionary<string, PkgInfo> Packages = new Dictionary<string, PkgInfo>();
         public static readonly string[] VariantOrder = { "win-x64-chromium", "win-x86-chromium", "win7x64-chromium" };
 
