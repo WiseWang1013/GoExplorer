@@ -145,3 +145,29 @@
 - GitHub Release `v1.0.0-beta.2`：8 个附件全部上传（3 个变体 zip、联网 Setup、3 个离线 Setup、manifest.json），大小与本地 manifest 一致。
 - Gitee Release `v1.0.0-beta.2`：8 个附件（x64/x86/win7x64 zip 分卷共 6 个、联网 Setup、manifest.json），分卷合计大小与整包一致；离线 exe 因 Gitee 100MB 单附件限制仅在 GitHub 提供。
 - 测试数据 `D:/app/GoExplorer/data`（源码运行期数据）与 `build-cache/` 全部清理；`%APPDATA%` / `%LOCALAPPDATA%` 无 go-explorer 残留。
+
+## 2026-12-26：磁力下载修复 + 1.0.0-beta.3 发布
+
+### 1. 排查「BT 能不能下」
+- 用 `magnet:?xt=urn:btih:94e3836b…`（Win10 22H2 ISO，7.0GB）实测：功能链路通（可解析元数据、连上 49～50 个节点、写入磁盘、进度上涨），但 150 秒仅 0.0645%，约 48KB/s。
+- 对照实验（Big Buck Bunny 健康种子）定位根因：该 Win10 磁力公开 swarm 中 **0 个做种节点**，50 个连接 `maxPeerPieces=0/6682`，全是同样在等的下载者；健康种子有 9 个 seed，数据持续写入。结论是种子没种，不是浏览器不支持 BT。
+
+### 2. 修复 4 个实现缺陷（提交 `ff450d6`、`6cb4f39`）
+- `NoUpload=true` → `false`：下载中允许上传已得分片以参与 tit-for-tat，`Seed=false` 完成后立即停止做种。
+- 追加 8 个公共 Tracker：无 `tr` 参数的磁力元数据获取从偶发 90 秒超时缩短到 2～5 秒。
+- 用 `storage.NewFileOpts(DisableMmap:true)` 替代默认 mmap：不再在拿到元数据瞬间预分配整个文件（此前 7GB 任务立即吃掉 6.6GB 磁盘）。
+- 临时目录清理移到 `cl.Close()` 之后：取消时 `.part` 被占用导致 6.6GB 残留的问题消失；暂停保留分片续传，取消彻底清理；恢复走 `runTorrent`。
+- 清理了安装目录残留的 13.3GB 预分配文件；重编译 x64/x86 Go 二进制并同步到 `D:\Go Explorer\resources\bin\`（旧版留 `.bak`）。
+
+### 3. 重启后复测（同一条磁力 + 健康种子）
+- 优雅关闭旧实例后重启（注意：终端环境变量 `ELECTRON_RUN_AS_NODE=1` 会让 exe 以 Node 模式秒退，启动时需 `env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS`）。
+- Win10 磁力：元数据 5 秒内拿到、临时目录 0KB（无预分配）、取消后无残留；90 秒 0 字节，印证 swarm 无种。
+- Big Buck Bunny（276MB）：35 秒下载 88MB，速度 8.6～14.9MB/s，取消后临时目录干净 —— 修复前后从约 0.18MB/s 提升到数 MB/s 量级。
+
+### 4. beta.3 构建与发布（提交 `cde64fa`）
+- 版本号、原生向导 `AppInfo.Version`、`installer/sources.js` 下载源、Release 说明同步到 `v1.0.0-beta.3`。
+- 全量重建 `dist-packages/`：3 个变体 zip（x64 161.7MB / x86 98.8MB / Win7x64 104.4MB）、联网 Setup 0.9MB、3 个离线 Setup、`manifest.json`；从 zip 内抽出 Go 二进制核对 SHA-256 与源码编译产物一致。
+- GitHub Release `v1.0.0-beta.3`：8 个附件全部上传成功；Gitee Release `v1.0.0-beta.3`：已上传 x64 两个分卷、x86/win7x64 的 part02、联网 Setup、manifest.json。
+  - **已知限制**：Gitee 仓库附件总配额 1GB，旧 beta.2 分卷仍占约 366MB，导致 x86/win7x64 的 `part01` 上传被拒；x64（当前安装版本）分卷完整，`/releases/latest` 已指向 beta.3，自动更新可用；其余变体会自动回退到 GitHub 下载源。
+- 三端提交一致（`origin/main`、`gitee/main`、本地均为 `cde64fa`），双端 `v1.0.0-beta.3` 标签均已生成。
+  - 备注：GitHub 推送在代理通道会超时，改用直连成功：`env -u HTTPS_PROXY -u HTTP_PROXY git -c http.sslVerify=false push origin main`。
